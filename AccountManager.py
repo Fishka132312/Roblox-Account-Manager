@@ -58,7 +58,7 @@ COOKIES_DIR = os.path.join(APP_DIR, "cookies")
 ACCOUNTS_FILE = os.path.join(APP_DIR, "accounts.json")
 LOGIN_LOG = os.path.join(APP_DIR, "login_error.log")
 APP_TITLE = "Account Manager"
-APP_VERSION = "1.0.5"    # raised by build_release.py
+APP_VERSION = "1.0.6"    # raised by build_release.py
 SETTINGS_FILE = os.path.join(APP_DIR, "settings.json")
 STATS_FILE = os.path.join(APP_DIR, "sessions.json")
 PRESET_IMG_DIR = os.path.join(APP_DIR, "preset_images")
@@ -2065,6 +2065,14 @@ def color_wheel(size, back):
     return img
 
 
+def ring_image(size=18):
+    # the white pointer of the color wheel, drawn once with smooth edges
+    from PIL import ImageDraw
+    big = Image.new("RGBA", (size * 4, size * 4), (255, 255, 255, 0))
+    ImageDraw.Draw(big).ellipse((4, 4, size * 4 - 5, size * 4 - 5), outline=(255, 255, 255, 255), width=10)
+    return big.resize((size, size), Image.LANCZOS)
+
+
 def apply_palette(accent):
     g = globals()
     g["BG"], g["BG2"], g["BG3"], g["BORDER"] = BASE["BG"], BASE["BG2"], BASE["BG3"], BASE["BORDER"]
@@ -2076,6 +2084,204 @@ def apply_palette(accent):
     g["GRAD_B"] = g["GRAD_A"]
     PRESENCE_LABELS[2] = ("In game", GREEN)
     PRESENCE_LABELS[3] = ("In studio", g["ACCENT_TXT"])
+
+
+def accent_colors():
+    # every color on screen that is made from the accent, always in the same order
+    mixes = [mix(GRAD_A, "#ffffff", 0.16), mix(ACCENT, "#ffffff", 0.22), mix(ACCENT, "#ffffff", 0.25),
+             mix(ACCENT, BG, 0.45), mix(BG3, ACCENT, 0.42), mix(BG3, ACCENT, 0.26)]
+    for base, amounts in ((BG, (0.12, 0.14, 0.3)), (BG2, (0.06, 0.08, 0.12, 0.18, 0.28, 0.35)),
+                          (BG3, (0.10, 0.12, 0.14, 0.20, 0.28, 0.30, 0.4, 0.45)), (BORDER, (0.25, 0.4, 0.5))):
+        mixes += [mix(base, ACCENT, t) for t in amounts]
+    return [ACCENT, ACCENT_TXT, CARD_SEL, GRAD_A, ACCENT2] + mixes
+
+
+SELF_PAINT = {"RButton", "RSlider", "RowCard", "WinRow", "PresetCard", "GameTile", "ServerTile", "RToggle",
+              "GlowBadge", "MeterBar"}    # canvases that clear themselves and draw again from the palette
+_COLOR_OPTS = ("background", "foreground", "activebackground", "activeforeground", "highlightbackground",
+                "highlightcolor", "insertbackground", "selectbackground", "readonlybackground")
+_self_paint_cache = {}
+
+
+def _is_self_paint(widget):
+    t = type(widget)
+    if t not in _self_paint_cache:
+        _self_paint_cache[t] = any(c.__name__ in SELF_PAINT for c in t.__mro__)
+    return _self_paint_cache[t]
+
+
+def recolor_widgets(widget, table, live=False, keep=None):
+    # repaints existing widgets instead of building them again
+    # live=True (color wheel being dragged): self-painting widgets that are not on screen wait for the final pass
+    if keep is None:
+        keep = {c.lower() for c in (BG, BG2, BG3, BORDER, FG, FG_DIM, GREEN, BLUE, RED)}
+
+    def swap(old, is_text):
+        old = str(old).lower()
+        return None if is_text and old in keep else table.get(old)
+
+    try:
+        # all options in one call; tk.Misc.configure skips the custom configure() of our own widgets (it returns None)
+        cfg = tk.Misc.configure(widget)
+    except Exception:
+        cfg = None
+    if not isinstance(cfg, dict):
+        cfg = {}
+    for opt in _COLOR_OPTS:
+        info = cfg.get(opt)
+        if info and len(info) >= 5:
+            try:
+                new = swap(info[-1], opt == "foreground")
+                if new:
+                    widget.configure(**{opt: new})
+            except tk.TclError:
+                pass
+    if isinstance(widget, tk.Canvas):
+        selfpaint = _is_self_paint(widget)
+        if not selfpaint:    # self-painting widgets delete everything and draw again below
+            for item in widget.find_all():
+                try:
+                    icfg = tk.Canvas.itemconfigure(widget, item)
+                except Exception:
+                    continue
+                if not isinstance(icfg, dict):
+                    continue
+                is_text = "text" in icfg
+                for opt in ("fill", "outline"):
+                    info = icfg.get(opt)
+                    if info and len(info) >= 5:
+                        new = swap(info[-1], is_text)
+                        if new:
+                            try:
+                                widget.itemconfigure(item, **{opt: new})
+                            except tk.TclError:
+                                pass
+        paint = getattr(widget, "redraw", None) or getattr(widget, "draw", None)
+        if callable(paint) and not (live and selfpaint and not widget.winfo_ismapped()):
+            try:
+                paint()
+            except Exception:
+                traceback.print_exc()
+    for child in widget.winfo_children():
+        recolor_widgets(child, table, live, keep)
+
+
+class LiveRecolor:
+    # Remembers once which colors in the window are made from the accent. While the color wheel is dragged,
+    # only what is on screen gets its colors set again: no walk over the window, no reading of colors, and no
+    # drawing of cards and buttons from scratch. Everything else catches up when the drag is over (full=True).
+    def __init__(self, root, old):
+        self.root = root
+        self.w_entries = []     # (widget, [(option, slot)], on_screen)
+        self.i_entries = []     # (canvas, item, [(option, slot)], on_screen)
+        self.rects = {}
+        self.buttons = []       # (button, on_screen): buttons are pictures, so they have to be drawn again
+        self.last = None
+        slots = {}
+        for i, c in reversed(list(enumerate(old))):    # the first of equal colors wins, as in recolor_widgets
+            slots[c.lower()] = i
+        keep = {c.lower() for c in (BG, BG2, BG3, BORDER, FG, FG_DIM, GREEN, BLUE, RED)}
+        self._walk(root, slots, keep)
+
+    def _on_screen(self, w):
+        try:
+            if not w.winfo_viewable():
+                return False
+            tl = w.winfo_toplevel()
+            if tl not in self.rects:
+                top = tl.winfo_rooty()
+                self.rects[tl] = (top, top + tl.winfo_height())
+            top, bottom = self.rects[tl]
+            y = w.winfo_rooty()
+            return not (y + w.winfo_height() < top or y > bottom)
+        except tk.TclError:
+            return False
+
+    def _walk(self, w, slots, keep):
+        try:
+            cfg = tk.Misc.configure(w)    # skips the custom configure() of our own widgets
+        except Exception:
+            cfg = None
+        shown = None
+        if isinstance(cfg, dict):
+            found = []
+            for opt in _COLOR_OPTS:
+                info = cfg.get(opt)
+                if info and len(info) >= 5:
+                    c = str(info[-1]).lower()
+                    if opt == "foreground" and c in keep:
+                        continue
+                    if c in slots:
+                        found.append((opt, slots[c]))
+            if found:
+                shown = self._on_screen(w)
+                self.w_entries.append((w, found, shown))
+        if isinstance(w, tk.Canvas):
+            if type(w).__name__ == "RButton" and getattr(w, "kind", "") in ("accent", "tab_on"):
+                self.buttons.append((w, self._on_screen(w)))
+            try:
+                items = w.find_all()
+            except tk.TclError:
+                items = ()
+            if items:
+                if shown is None:
+                    shown = self._on_screen(w)
+                for item in items:
+                    try:
+                        icfg = tk.Canvas.itemconfigure(w, item)
+                    except Exception:
+                        continue
+                    if not isinstance(icfg, dict):
+                        continue
+                    is_text = "text" in icfg
+                    found = []
+                    for opt in ("fill", "outline"):
+                        info = icfg.get(opt)
+                        if info and len(info) >= 5:
+                            c = str(info[-1]).lower()
+                            if is_text and c in keep:
+                                continue
+                            if c in slots:
+                                found.append((opt, slots[c]))
+                    if found:
+                        self.i_entries.append((w, item, found, shown))
+        for child in w.winfo_children():
+            self._walk(child, slots, keep)
+
+    def apply(self, colors, full=False):
+        if not full and colors == self.last:
+            return
+        self.last = list(colors)
+        call = self.root.tk.call
+        for w, found, shown in self.w_entries:
+            if not (shown or full):
+                continue
+            args = []
+            for opt, slot in found:
+                args += ["-" + opt, colors[slot]]
+            try:
+                call(w._w, "configure", *args)
+            except tk.TclError:
+                pass    # the widget is gone
+        for w, item, found, shown in self.i_entries:
+            if not (shown or full):
+                continue
+            args = []
+            for opt, slot in found:
+                args += ["-" + opt, colors[slot]]
+            try:
+                call(w._w, "itemconfigure", item, *args)
+            except tk.TclError:
+                pass    # the item was redrawn or deleted since
+        if not full:
+            for w, shown in self.buttons:    # accent buttons are pictures with the color baked in
+                if shown:
+                    try:
+                        w.draw()
+                    except tk.TclError:
+                        pass
+                    except Exception:
+                        traceback.print_exc()
 
 
 def btn_kinds():
@@ -3543,7 +3749,8 @@ def setup_style(root):
     root.option_add("*TCombobox*Listbox.selectBackground", ACCENT)
     root.option_add("*TCombobox*Listbox.selectForeground", "#ffffff")
     style = ttk.Style(root)
-    style.theme_use("clam")
+    if style.theme_use() != "clam":
+        style.theme_use("clam")
     thumb = mix(BG3, "#ffffff", 0.14)
     style.configure(".", background=BG2, foreground=FG, fieldbackground=BG3, bordercolor=BORDER,
                     lightcolor=BG3, darkcolor=BG3)
@@ -4814,84 +5021,40 @@ class App:
         apply_palette(self.settings.get("accent", ACCENTS[0]))
         setup_style(self.root)
 
-    def restore_scrolls(self, area_pos, mon_pos):
-        for (cv, inn), p in zip(self.scroll_areas, area_pos):
-            try:
-                cv.configure(scrollregion=(0, 0, cv.winfo_width(), max(cv.winfo_height(), inn.winfo_reqheight())))
-                cv.yview_moveto(p)
-            except tk.TclError:
-                pass
-        try:
-            self.mon_fix_scroll()
-            self.mon_canvas.yview_moveto(mon_pos)
-        except (AttributeError, tk.TclError):
-            pass
+    def recolor_live(self):
+        # color wheel being dragged: the cheap path
+        if getattr(self, "_live", None) is None:
+            self._live = LiveRecolor(self.root, accent_colors())    # built while the palette is still the old one
+        apply_palette(self.settings.get("accent", ACCENTS[0]))
+        self._live.apply(accent_colors())
+        self.mark_swatch()
 
-    def cover_window(self):
-        # a still picture of the window on top of it, so rebuilding the widgets is not visible
-        try:
-            from PIL import ImageGrab
-            self.root.update_idletasks()
-            x, y = self.root.winfo_rootx(), self.root.winfo_rooty()
-            w, h = self.root.winfo_width(), self.root.winfo_height()
-            shot = ImageTk.PhotoImage(ImageGrab.grab(bbox=(x, y, x + w, y + h), all_screens=True))
-            cover = tk.Toplevel(self.root)
-            cover.overrideredirect(True)
-            cover.geometry("%dx%d+%d+%d" % (w, h, x, y))
-            lbl = tk.Label(cover, image=shot, bd=0, highlightthickness=0)
-            lbl.image = shot
-            lbl.pack()
-            cover.attributes("-topmost", True)
-            cover.update()
-            return cover
-        except Exception:
-            return None    # without Pillow the change is simply visible
+    def prep_live(self):
+        if getattr(self, "_live", None) is None:
+            self._live = LiveRecolor(self.root, accent_colors())
 
-    def rebuild_ui(self):
-        cover = self.cover_window()
-        try:
-            self._rebuild_ui()
-            self.root.update()
-        finally:
-            if cover is not None:
-                self.root.after(200, cover.destroy)
-
-    def _rebuild_ui(self):
-        old_log = self.log_text.get("1.0", "end-1c") if hasattr(self, "log_text") else ""
-        try:
-            list_pos = self.canvas.yview()[0]
-        except (AttributeError, tk.TclError):
-            list_pos = 0.0
-        area_pos = []
-        for cv, _inn in self.scroll_areas:
-            try:
-                area_pos.append(cv.yview()[0])
-            except tk.TclError:
-                area_pos.append(0.0)
-        try:
-            mon_pos = self.mon_canvas.yview()[0]
-        except (AttributeError, tk.TclError):
-            mon_pos = 0.0
-        for w in self.root.winfo_children():
-            if not isinstance(w, tk.Toplevel):
-                w.destroy()
-        self.scroll_areas = []
-        self.mon_cards = {}          # their widgets are destroyed with the rest of the UI
-        self.mon_last_layout = None
+    def recolor_ui(self, live=False):
+        lv = getattr(self, "_live", None)
+        if lv is not None:
+            lv.apply(accent_colors(), full=True)    # what was off screen catches up with the last preview
+        self._live = None    # the next drag starts from what is on screen
+        old = accent_colors()
         self.apply_theme()
-        self.build_ui()
-        self.log_text.config(state="normal")
-        self.log_text.insert("end", old_log + ("\n" if old_log else ""))
-        self.log_text.see("end")
-        self.log_text.config(state="disabled")
-        self.show_tab(self.current_tab)
-        self.refresh_list(pos=list_pos)
-        self.update_multi_label()
-        self.root.update_idletasks()
-        self.relayout()
-        self.root.update_idletasks()
-        self.restore_scrolls(area_pos, mon_pos)
-        self.root.after(80, lambda: self.restore_scrolls(area_pos, mon_pos))
+        table = {a.lower(): b for a, b in reversed(list(zip(old, accent_colors())))}
+        recolor_widgets(self.root, table, live)
+        self.mark_swatch()
+        if not live:
+            self.relayout()    # the panels and the outline of the update bar (the walk above already did the colors)
+
+    def preview_accent(self, color):
+        # shows a color in the whole app without saving it
+        self.settings["accent"] = color
+        self.recolor_live()
+
+    def mark_swatch(self):
+        cur = self.settings.get("accent", ACCENTS[0]).lower()
+        for col, cv in self.swatches:
+            cv.itemconfigure("dot", fill=col, outline="#ffffff" if col.lower() == cur else col)
 
     def set_accent(self, color):
         if not re.fullmatch(r"#[0-9a-fA-F]{6}", color or ""):
@@ -4900,7 +5063,7 @@ class App:
         self.settings["accent"] = color.lower()
         self.hex_var.set(color.lower())
         save_settings(self.settings)
-        self.rebuild_ui()
+        self.recolor_ui()
 
     def pick_color(self):
         if Image is None or ImageTk is None:
@@ -4911,7 +5074,10 @@ class App:
         start = self.settings.get("accent", ACCENTS[0])
         h, s, v = colorsys.rgb_to_hsv(*(c / 255.0 for c in _rgb(start)))
         size, pad = 220, 8
+        s = max(s, 0.15)
         hs = [h, s]
+        pending = [None]    # the planned repaint of the app
+        cost = [0.0]        # how long the last repaint took, ms
         win = tk.Toplevel(self.root, bg=BG2)
         win.title("Pick a color")
         win.resizable(False, False)
@@ -4931,25 +5097,46 @@ class App:
             rgb = colorsys.hsv_to_rgb(hs[0], hs[1], bright.get() / 100.0)
             return "#%02x%02x%02x" % tuple(int(round(c * 255)) for c in rgb)
 
+        cv.ring = ImageTk.PhotoImage(ring_image())
+        mark = cv.create_image(0, 0, image=cv.ring)    # one item that is only moved
+
+        def live():
+            pending[0] = None
+            t0 = time.perf_counter()
+            self.preview_accent(current())
+            cost[0] = (time.perf_counter() - t0) * 1000.0
+
         def show(*_a):
             col = current()
             preview.config(text=col, bg=col, fg="#000000" if bright.get() > 60 and hs[1] < 0.6 else "#ffffff")
             angle, d = hs[0] * 2 * math.pi, hs[1] * size / 2.0
-            x, y = pad + size / 2.0 + d * math.cos(angle), pad + size / 2.0 - d * math.sin(angle)
-            cv.delete("mark")
-            cv.create_oval(x - 7, y - 7, x + 7, y + 7, outline="#000000", width=4, tags="mark")
-            cv.create_oval(x - 7, y - 7, x + 7, y + 7, outline="#ffffff", width=2, tags="mark")
+            cv.coords(mark, pad + size / 2.0 + d * math.cos(angle), pad + size / 2.0 - d * math.sin(angle))
+            if pending[0] is None:    # one repaint at a time, always with the newest color; the window keeps breathing
+                pending[0] = self.root.after(max(15, int(cost[0])), live)
+
+        def stop_live():
+            if pending[0] is not None:
+                self.root.after_cancel(pending[0])
+                pending[0] = None
 
         def move(e):
             dx, dy = e.x - pad - size / 2.0, pad + size / 2.0 - e.y
             hs[0] = (math.atan2(dy, dx) / (2 * math.pi)) % 1.0
-            hs[1] = min(1.0, math.hypot(dx, dy) / (size / 2.0))
+            hs[1] = max(0.15, min(1.0, math.hypot(dx, dy) / (size / 2.0)))    # not pure gray or white
             show()
 
         def apply():
             col = current()
+            stop_live()
             win.destroy()
             self.set_accent(col)
+
+        def cancel():
+            stop_live()
+            win.destroy()
+            self.set_accent(start)    # back to the color from before
+
+        win.protocol("WM_DELETE_WINDOW", cancel)
 
         cv.bind("<Button-1>", move)
         cv.bind("<B1-Motion>", move)
@@ -4957,15 +5144,16 @@ class App:
         row = tk.Frame(win, bg=BG2)
         row.pack(pady=(0, 12))
         mkbtn(row, "Apply", apply, "accent").pack(side="left")
-        mkbtn(row, "Cancel", win.destroy).pack(side="left", padx=8)
+        mkbtn(row, "Cancel", cancel).pack(side="left", padx=8)
         show()
         win.grab_set()
+        self.root.after(30, self.prep_live)    # remember the accent colors before the first drag
 
     def reset_look(self):
         self.settings["accent"] = ACCENTS[0]
         save_settings(self.settings)
         self.hex_var.set(ACCENTS[0])
-        self.rebuild_ui()
+        self.recolor_ui()
 
     # ---------- skeleton ----------
     def build_ui(self):
@@ -9264,12 +9452,14 @@ class App:
         mklabel(g, "Accent color").grid(row=0, column=0, sticky="w", pady=8, padx=(0, 12))
         sw = tk.Frame(g, bg=BG2)
         sw.grid(row=0, column=1, columnspan=2, sticky="w")
-        cur = self.settings.get("accent", ACCENTS[0]).lower()
+        self.swatches = []
         for col in ACCENTS:
             s = tk.Canvas(sw, width=28, height=28, bg=BG2, highlightthickness=0, cursor="hand2")
-            s.create_oval(3, 3, 25, 25, fill=col, outline="#ffffff" if col == cur else col, width=2)
+            s.create_oval(3, 3, 25, 25, width=2, tags="dot")
+            self.swatches.append((col, s))
             s.bind("<Button-1>", lambda _e, c=col: self.set_accent(c))
             s.pack(side="left", padx=2)
+        self.mark_swatch()
         mkentry(sw, self.hex_var, 8).pack(side="left", padx=(10, 4))
         mkbtn(sw, "Set", lambda: self.set_accent(self.hex_var.get().strip()), padx=10).pack(side="left")
         mkbtn(sw, "Palette", self.pick_color, padx=10).pack(side="left", padx=4)
