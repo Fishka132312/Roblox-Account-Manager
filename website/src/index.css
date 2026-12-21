@@ -5,7 +5,8 @@
 }
 :root { --x: 35%; --y: 30%; --tx: 0; --ty: 0; }
 html { scroll-behavior: smooth; }
-body { background: radial-gradient(60rem 40rem at 95% -5%, #25324a88, transparent 70%) #07080b; color: #e6e9f0; @apply font-sans antialiased; }
+html { background: #07080b; }
+body { color: #e6e9f0; @apply font-sans antialiased; }
 :focus-visible { outline: 2px solid #9fc0ff; outline-offset: 4px; }
 .metal { background: linear-gradient(180deg, #f7f9fc 0%, #c4cad6 30%, #5d6573 47%, #11141a 52%, #8f98a8 58%, #eef2f8 76%, #3c424e 100%); }
 .chrome-text {
@@ -43,3 +44,11 @@ body { background: radial-gradient(60rem 40rem at 95% -5%, #25324a88, transparen
 @media (hover: hover) { .row:hover { background: #e6e9f0; color: #07080b; } }
 @keyframes float { from { translate: 0 -3% } to { translate: 0 3% } }
 @keyframes shine { 40%, 100% { translate: 110% 0 } }
+/* mouse parallax: --d sets how far a layer travels */
+.depth { transform: translate3d(calc(var(--tx) * var(--d, 36px)), calc(var(--ty) * var(--d, 36px)), 0); }
+.blob { position: absolute; width: 36rem; height: 36rem; border-radius: 50%; opacity: .35; filter: blur(110px);
+  translate: calc(var(--tx) * var(--d)) calc(var(--ty) * var(--d)); }
+.glow { position: fixed; pointer-events: none; z-index: 30; width: 30rem; height: 30rem; margin: -15rem; border-radius: 50%;
+  left: calc((var(--tx) + .5) * 100vw); top: calc((var(--ty) + .5) * 100vh);
+  background: radial-gradient(closest-side, #9fc0ff22, transparent); }
+@media (hover: none) { .glow { display: none; } }
