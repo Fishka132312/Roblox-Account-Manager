@@ -2,6 +2,7 @@ import ctypes
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -41,17 +42,46 @@ def write_updater(version, notes, exe_path):
     data["version"] = version
     data.setdefault("download", "https://github.com/Fishka132312/Roblox-Account-Manager/raw/main/installer/AccountManager.zip")
     data["exe_sha256"] = sha256_of(exe_path)
-    data["changelog"] = notes or data.get("changelog", [])
+    data["changelog"] = notes
     with open(JSON_PATH, "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False, indent=2)
         f.write("\n")
 
 
+def next_version():
+    # one higher than the newest of: the number in the source and the one in updater.json
+    with open(SOURCE, "r", encoding="utf-8") as f:
+        found = [re.search(r'^APP_VERSION = "([\d.]+)"', f.read(), re.M).group(1)]
+    if os.path.isfile(JSON_PATH):
+        with open(JSON_PATH, "r", encoding="utf-8") as f:
+            found.append(json.load(f).get("version", "0"))
+    parts = max([int(n) for n in v.split(".")] for v in found)
+    parts[-1] += 1
+    return ".".join(map(str, parts))
+
+
+def set_version(version):
+    with open(SOURCE, "r", encoding="utf-8", newline="") as f:
+        text = f.read()
+    new = re.sub(r'^APP_VERSION = "[\d.]+"', 'APP_VERSION = "%s"' % version, text, count=1, flags=re.M)
+    with open(SOURCE, "w", encoding="utf-8", newline="") as f:
+        f.write(new)
+    return text
+
+
 def main():
-    if len(sys.argv) < 2:
-        raise SystemExit("Usage: python build_release.py VERSION [changelog line] [changelog line] ...")
-    version, notes = sys.argv[1], sys.argv[2:]
-    exe_path = build_exe()
+    # python build_release.py ["what changed" ...]   the version goes up by itself
+    # python build_release.py 2.0.0 ["what changed"]  or set it yourself
+    args = sys.argv[1:]
+    version = args.pop(0) if args and re.fullmatch(r"\d+(\.\d+)+", args[0]) else next_version()
+    notes = args
+    old_source = set_version(version)
+    try:
+        exe_path = build_exe()
+    except BaseException:
+        with open(SOURCE, "w", encoding="utf-8", newline="") as f:
+            f.write(old_source)    # nothing was built, keep the old number
+        raise
     os.makedirs(OUT_DIR, exist_ok=True)
     release_path = shutil.copy2(exe_path, os.path.join(OUT_DIR, EXE_NAME))
     write_updater(version, notes, release_path)

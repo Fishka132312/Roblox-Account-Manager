@@ -57,6 +57,7 @@ COOKIES_DIR = os.path.join(APP_DIR, "cookies")
 ACCOUNTS_FILE = os.path.join(APP_DIR, "accounts.json")
 LOGIN_LOG = os.path.join(APP_DIR, "login_error.log")
 APP_TITLE = "Account Manager"
+APP_VERSION = "1.0.1"    # raised by build_release.py
 SETTINGS_FILE = os.path.join(APP_DIR, "settings.json")
 STATS_FILE = os.path.join(APP_DIR, "sessions.json")
 PRESET_IMG_DIR = os.path.join(APP_DIR, "preset_images")
@@ -362,6 +363,10 @@ def file_sha256(path):
         for chunk in iter(lambda: f.read(1 << 20), b""):
             h.update(chunk)
     return h.hexdigest()
+
+
+def version_tuple(v):
+    return tuple(int(n) for n in re.findall(r"\d+", str(v)))
 
 
 def fetch_update_info():
@@ -4701,7 +4706,9 @@ class App:
         self.lay_mons, self.lay_min, self.lay_hk, self.lay_orph = [], None, None, 0
         self.lay_kh, self.lay_big = None, {}
         self.lay_home = {}          # hwnd -> layout rect of a window this app minimized (its cell stays reserved)
-        root.title(APP_TITLE)
+        root.title("%s %s" % (APP_TITLE, APP_VERSION))
+        self.version = APP_VERSION
+        self.upd_result, self.upd_info, self.upd_busy, self.upd_restart = None, None, False, False
         root.geometry("1240x780")
         root.minsize(720, 700)
         self.blank = tk.PhotoImage(width=40, height=40)
@@ -4729,8 +4736,8 @@ class App:
         root.after(3000, self.run_startup_preset)
         remove_old_exes()
         root.after(10000, remove_old_exes)    # the previous process may still have been closing
-        if getattr(sys, "frozen", False) and self.settings.get("check_updates", True):
-            root.after(1500, lambda: self.check_updates(ask=True))
+        if getattr(sys, "frozen", False):
+            root.after(1500, lambda: self.check_updates(ask=bool(self.settings.get("check_updates", True))))
         if self.opts.get("check_logins"):
             threading.Thread(target=self.startup_check, daemon=True).start()
         for target in (self.live_loop, self.stats_loop, self.afk_loop, self.mem_loop, self.watch_loop, self.lay_loop, self.throttle_loop,
@@ -4858,6 +4865,7 @@ class App:
             fr = tk.Frame(self.bgc, bg=BG2)
             self.frames[key] = fr
             self.wins[key] = self.bgc.create_window(0, 0, window=fr, anchor="nw")
+        self.build_banner()
         self.build_top_bar(self.frames["top"])
         self.build_left(self.frames["left"])
         self.build_right(self.frames["right"])
@@ -4880,24 +4888,33 @@ class App:
             return
         m, gap = 12, 10
         top_h = self.apply_top_layout(W - 2 * m - 28)
-        y0 = m + top_h + gap
+        ty = m
+        c.delete("banner")
+        if getattr(self, "banner_on", False):
+            round_rect(c, m, m, W - m, m + 48, 14, fill=BG2, outline=ACCENT, tags=("panel", "banner"))
+            c.coords(self.wins["banner"], m + 14, m + 7)
+            c.itemconfigure(self.wins["banner"], width=max(10, W - 2 * m - 28), height=34, state="normal")
+            ty += 48 + gap
+        else:
+            c.itemconfigure(self.wins["banner"], state="hidden")
+        y0 = ty + top_h + gap
         if W < 1000:
             # narrow window: the account list goes above the tabs instead of beside them
             free = H - y0 - m - gap
             lh = int(max(190, min(free * 0.38, free - 260)))
             rects = {
-                "top": (m, m, W - m, m + top_h),
+                "top": (m, ty, W - m, ty + top_h),
                 "left": (m, y0, W - m, y0 + lh),
                 "right": (m, y0 + lh + gap, W - m, H - m),
             }
         else:
             lw = int(max(340, min(440, W * 0.33)))
             rects = {
-                "top": (m, m, W - m, m + top_h),
+                "top": (m, ty, W - m, ty + top_h),
                 "left": (m, y0, m + lw, H - m),
                 "right": (m + lw + gap, y0, W - m, H - m),
             }
-        c.delete("panel")
+        c.delete("panel&&!banner")
         for key, (x1, y1, x2, y2) in rects.items():
             round_rect(c, x1, y1 + 2, x2, y2 + 2, 16, fill=mix(BG, "#000000", 0.5), outline="", tags="panel")
             round_rect(c, x1, y1, x2, y2, 16, fill=BG2, outline=BORDER, tags="panel")
@@ -8863,9 +8880,10 @@ class App:
 
     # ----- updates -----
     def build_update_section(self, f):
-        self.upd_info, self.upd_busy, self.upd_restart = None, False, False
         self.upd_check = tk.BooleanVar(value=bool(self.settings.get("check_updates", True)))
         self.section(f, "Updates")
+        self.upd_current = mklabel(f, "", font=FONT_B)
+        self.upd_current.pack(anchor="w", padx=(3, 0), pady=(0, 2))
         self.upd_status = mklabel(f, "Not checked yet.", justify="left", wraplength=560)
         self.upd_status.pack(anchor="w", padx=(3, 0))
         self.upd_details = mklabel(f, "", dim=True, font=FONT_S, justify="left", wraplength=560)
@@ -8874,9 +8892,10 @@ class App:
         row.pack(anchor="w", pady=(0, 6))
         mkbtn(row, "Check for updates", self.check_updates).pack(side="left")
         mkbtn(row, "Update now", self.install_update).pack(side="left", padx=8)
-        self.check_line(f, "Check for updates when the app starts", self.upd_check, self.on_upd_check_change,
+        self.check_line(f, "Offer to install updates when the app starts", self.upd_check, self.on_upd_check_change,
                         "Compares this exe with the one on GitHub. Nothing is installed without asking you.",
-                        "You are asked before anything is installed.")
+                        "When off, an outdated version only shows a bar at the top.")
+        self.render_update()
 
     def on_upd_check_change(self, *_a):
         self.settings["check_updates"] = bool(self.upd_check.get())
@@ -8900,26 +8919,68 @@ class App:
 
     def show_update_result(self, res, ask):
         info, mine, error = res
-        self.upd_busy, self.upd_info = False, None
+        self.upd_busy, self.upd_info, self.upd_result = False, None, res
+        if error:
+            self.log("Update check failed: %s" % error)
+        elif mine == info["exe_sha256"]:
+            self.version = info.get("version", APP_VERSION)
+        elif mine and version_tuple(info.get("version")) > version_tuple(APP_VERSION):
+            self.upd_info = info
+            self.log("Update available: version %s (you have %s)." % (info.get("version"), self.version))
+        self.render_update()
+        if ask and self.upd_info:
+            self.install_update()
+
+    def render_update(self):
+        self.root.title("%s %s" % (APP_TITLE, self.version))
+        self.upd_current.config(text="Current version: %s" % self.version)
+        self.show_banner()
+        if not self.upd_result:
+            return
+        info, mine, error = self.upd_result
         if error:
             self.upd_status.config(text="Could not check for updates.", fg=BAD_RED)
             self.upd_details.config(text=error)
-            self.log("Update check failed: %s" % error)
             return
         version = info.get("version", "?")
-        notes = info.get("changelog") or []
-        text = "What's new:\n" + "\n".join("- %s" % n for n in notes) if notes else ""
         if mine is None:
             self.upd_status.config(text="Latest version: %s. Updating works only in the exe." % version, fg=FG)
-        elif mine == info["exe_sha256"]:
-            self.upd_status.config(text="You have the latest version (%s)." % version, fg=OK_GREEN)
-        else:
-            self.upd_info = info
+        elif self.upd_info:
             self.upd_status.config(text="Update available: version %s." % version, fg=ACCENT_TXT)
-            self.log("Update available: version %s (Settings > Updates)." % version)
-        self.upd_details.config(text="%s\n%s" % (text, "Your build: %s" % mine[:8] if mine else ""))
-        if ask and self.upd_info:
-            self.install_update()
+        else:
+            self.upd_status.config(text="You have the latest version.", fg=OK_GREEN)
+        notes = info.get("changelog") or []
+        self.upd_details.config(text="What's new:\n" + "\n".join("- %s" % n for n in notes) if notes else "")
+
+    # ----- "outdated version" bar at the top -----
+    def build_banner(self):
+        fr = tk.Frame(self.bgc, bg=BG2)
+        self.wins["banner"] = self.bgc.create_window(0, 0, window=fr, anchor="nw", state="hidden")
+        mkbtn(fr, "\u2715", self.dismiss_banner, padx=8, pady=3).pack(side="right")
+        mkbtn(fr, "Update", self.install_update, "accent", pady=3).pack(side="right", padx=6)
+        self.banner_label = mklabel(fr, "", font=FONT_B, fg=ACCENT_TXT)
+        self.banner_label.pack(side="left")
+        self.banner_on = False
+
+    def show_banner(self):
+        if not hasattr(self, "banner_label"):
+            return
+        info = self.upd_info
+        self.banner_on = bool(info) and self.settings.get("update_dismissed") != info["exe_sha256"]
+        if self.banner_on:
+            self.banner_label.config(text="Outdated version %s  \u2192  %s is available" % (self.version, info.get("version")))
+        self.relayout()
+
+    def dismiss_banner(self):
+        # hidden for this version only; a newer release shows the bar again
+        if self.upd_info:
+            self.settings["update_dismissed"] = self.upd_info["exe_sha256"]
+            save_settings(self.settings)
+        self.show_banner()
+
+    def set_update_text(self, text):
+        self.upd_status.config(text=text, fg=FG)
+        self.banner_label.config(text=text)
 
     def install_update(self):
         info = self.upd_info
@@ -8939,7 +9000,7 @@ class App:
         new = exe + ".new"
 
         def progress(pct):
-            self.q.put(lambda: self.upd_status.config(text="Downloading... %d%%" % pct, fg=FG))
+            self.q.put(lambda: self.set_update_text("Downloading update... %d%%" % pct))
 
         def work():
             try:
@@ -8959,6 +9020,7 @@ class App:
                 self.upd_status.config(text="Update failed.", fg=BAD_RED)
                 self.upd_details.config(text=error)
                 self.log("Update failed: %s" % error)
+                self.show_banner()
                 messagebox.showerror("Update", "Update failed:\n%s" % error)
                 return
             self.upd_restart = True
