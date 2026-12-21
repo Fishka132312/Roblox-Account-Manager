@@ -53,13 +53,16 @@ function Tilt({ children, grow, onActive }: { children: React.ReactNode; grow: n
         if (e.pointerType !== "mouse") return;
         const b = e.currentTarget.getBoundingClientRect();
         const clamp = (n: number) => Math.max(-0.5, Math.min(0.5, n));
-        ry.set(clamp((e.clientX - b.left) / b.width - 0.5) * 16);
-        rx.set(clamp((e.clientY - b.top) / b.height - 0.5) * -16);
+        ry.set(clamp((e.clientX - b.left) / b.width - 0.5) * 30);
+        rx.set(clamp((e.clientY - b.top) / b.height - 0.5) * -30);
       }}>
       <motion.div style={{ rotateX: rx, rotateY: ry, scale: sc, transformPerspective: 800 }}>{children}</motion.div>
     </div>
   );
 }
+
+// fixed lean of each card: x px, y px, degrees
+const LEAN = [[-6, 10, -5], [0, -12, 3], [8, 6, 6], [-10, -4, 4], [4, 14, -4], [10, -8, -6]];
 
 function Win({ i, open }: { i: number; open: (src: string) => void }) {
   const [video, setVideo] = useState(false);
@@ -68,6 +71,7 @@ function Win({ i, open }: { i: number; open: (src: string) => void }) {
   const active = (on: boolean) => { if (on) player.current?.play().catch(() => {}); else player.current?.pause(); };
   return (
     <motion.div {...rise} className="relative hover:z-20 focus-within:z-20">
+      <div style={{ translate: `${LEAN[i][0]}px ${LEAN[i][1]}px`, rotate: `${LEAN[i][2]}deg` }}>
       <Tilt grow={1.1} onActive={active}>
         <button type="button" onClick={() => { active(false); if (video) open(src); }} aria-label={video ? `Open video ${i + 1}` : `Window ${i + 1}`}
           className={`flex aspect-video w-full flex-col overflow-hidden rounded-lg border border-white/25 bg-[#10131b] shadow-2xl ${video ? "cursor-zoom-in" : ""}`}>
@@ -79,6 +83,7 @@ function Win({ i, open }: { i: number; open: (src: string) => void }) {
           </span>
         </button>
       </Tilt>
+      </div>
     </motion.div>
   );
 }
@@ -116,7 +121,7 @@ function Screens() {
 function Layout({ open }: { open: (src: string) => void }) {
   return (
     <section className="px-4 py-24 sm:px-10">
-      <motion.h2 {...rise} className="text-center font-display text-5xl uppercase sm:text-7xl">Your squad, live</motion.h2>
+      <motion.h2 {...rise} className="text-center font-display text-5xl uppercase sm:text-7xl">See it in action</motion.h2>
       <div className="mx-auto my-12 grid max-w-6xl grid-cols-2 gap-5 md:grid-cols-3 md:gap-8">
         {[0, 1, 2, 3, 4, 5].map(i => <Win key={i} i={i} open={open} />)}
       </div>
@@ -175,6 +180,8 @@ export default function App() {
         <button type="button" className="btn btn-chrome mx-auto mt-4 flex">Close</button>
       </dialog>
 
+      <div aria-hidden className="glow" />
+
       <main id="top">
         <section className="relative flex min-h-svh flex-col items-center justify-center overflow-hidden px-4 py-24 text-center">
           <div aria-hidden className="float depth absolute grid aspect-square w-[min(80vw,75svh)] place-items-center opacity-50">
@@ -183,15 +190,15 @@ export default function App() {
             <div className="ring absolute -inset-[14%] rounded-full [animation-direction:reverse]" />
           </div>
           <p className="relative flex items-center gap-2"><span className="size-2 rounded-full bg-emerald-400" />{version ? `Version ${version} is out` : "Free for Windows"}</p>
-          <h1 style={{ "--d": "-24px" } as React.CSSProperties} className="depth relative my-6 flex flex-col font-display uppercase leading-[1.02] text-[27vw] drop-shadow-[0_20px_40px_#000] md:flex-row md:gap-[0.22em] md:text-[13vw]">
+          <h1 style={{ "--d": "45px" } as React.CSSProperties} className="depth relative my-6 flex flex-col font-display uppercase leading-[1.02] text-[27vw] drop-shadow-[0_20px_40px_#000] md:flex-row md:gap-[0.22em] md:text-[13vw]">
             {["Account", "Manager"].map((w, i) => (
               <motion.span key={w} className="block" initial={{ opacity: 0, y: "40%", rotateX: -70 }} animate={{ opacity: 1, y: 0, rotateX: 0 }} transition={{ delay: i * 0.18, duration: 1, ease: [0.16, 1, 0.3, 1] }}>
                 <span className="chrome-text block">{w}</span>
               </motion.span>
             ))}
           </h1>
-          <p className="depth relative max-w-xl text-lg sm:text-2xl">All your Roblox accounts, running at once, from one window.</p>
-          <div className="relative mt-8 flex flex-wrap justify-center gap-4">
+          <p style={{ "--d": "45px" } as React.CSSProperties} className="depth relative max-w-xl text-lg sm:text-2xl">All your Roblox accounts, running at once, from one window.</p>
+          <div style={{ "--d": "45px" } as React.CSSProperties} className="depth relative mt-8 flex flex-wrap justify-center gap-4">
             <a href={DOWNLOAD} className="btn btn-chrome shine !px-10 !py-4 text-lg">Download for Windows</a>
             <a href={SOURCE} className="btn btn-line !px-10 !py-4 text-lg">View the source</a>
           </div>

@@ -41,3 +41,8 @@ body { color: #e6e9f0; @apply font-sans antialiased; }
 .depth { will-change: transform; transform: perspective(1200px) rotateY(calc(var(--tx) * 3deg)) rotateX(calc(var(--ty) * -3deg)) translate3d(calc(var(--tx) * var(--d, 24px)), calc(var(--ty) * var(--d, 24px)), 0); }
 .blob { position: absolute; width: 36rem; height: 36rem; border-radius: 50%; opacity: .35; will-change: translate; mask: radial-gradient(closest-side, #000, transparent);
   translate: calc(var(--tx) * var(--d)) calc(var(--ty) * var(--d)); }
+/* light that follows the mouse; moved with transform only, so it stays cheap */
+.glow { position: fixed; left: 0; top: 0; z-index: 30; pointer-events: none; width: 26rem; height: 26rem; margin: -13rem; border-radius: 50%;
+  will-change: transform; background: radial-gradient(closest-side, #ffffff24, transparent);
+  transform: translate3d(calc((var(--tx) + .5) * 100vw), calc((var(--ty) + .5) * 100vh), 0); }
+@media (hover: none) { .glow { display: none; } }
