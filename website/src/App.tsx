@@ -132,7 +132,7 @@ function Layout({ open }: { open: (src: string) => void }) {
 
 function Band({ reverse }: { reverse?: boolean }) {
   return (
-    <div className={`w-[110vw] -translate-x-[5vw] overflow-hidden whitespace-nowrap py-3 font-display text-3xl uppercase sm:text-5xl ${reverse ? "rotate-2 border-y border-white/20" : "metal -rotate-2 text-black"}`}>
+    <div className={`w-[110vw] -translate-x-[5vw] overflow-hidden whitespace-nowrap py-3 font-display text-3xl uppercase sm:text-5xl ${reverse ? "rotate-2 border-y border-white/20" : "band -rotate-2 text-black"}`}>
       <div className="marquee flex w-max" style={{ animationDirection: reverse ? "reverse" : "normal" }}>
         {[0, 1].map(k => <ul key={k} aria-hidden={k === 1 || reverse} className="flex">{[...MARQUEE, ...MARQUEE].map((m, i) => <li key={i} className="px-6">{m}</li>)}</ul>)}
       </div>
@@ -192,9 +192,9 @@ export default function App() {
           <p className="relative flex items-center gap-2"><span className="size-2 rounded-full bg-emerald-400" />{version ? `Version ${version} is out` : "Free for Windows"}</p>
           <h1 style={{ "--d": "45px" } as React.CSSProperties} className="depth relative my-6 flex flex-col font-display uppercase leading-[1.02] text-[27vw] drop-shadow-[0_20px_40px_#000] md:flex-row md:gap-[0.22em] md:text-[13vw]">
             {["Account", "Manager"].map((w, i) => (
-              <motion.span key={w} className="block" initial={{ opacity: 0, y: "40%", rotateX: -70 }} animate={{ opacity: 1, y: 0, rotateX: 0 }} transition={{ delay: i * 0.18, duration: 1, ease: [0.16, 1, 0.3, 1] }}>
+              <span key={w} className="block">
                 <span className="chrome-text block">{w}</span>
-              </motion.span>
+              </span>
             ))}
           </h1>
           <p style={{ "--d": "45px" } as React.CSSProperties} className="depth relative max-w-xl text-lg sm:text-2xl">All your Roblox accounts, running at once, from one window.</p>
