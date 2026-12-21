@@ -1,11 +1,12 @@
 {
   "name": "Account Manager",
-  "version": "1.0.6",
+  "version": "1.1.0",
   "download": "https://github.com/Fishka132312/Roblox-Account-Manager/raw/main/installer/AccountManager.zip",
   "sha256": "cdc58b3203fa20f6364f4917ed5aa90ec296d5397224c97a5bd3e083ac672dda",
   "size": 35922016,
   "changelog": [
-    "Improved Pallete"
+    "Rewritten on PySide6: no more flicker or lag when resizing or maximizing the window",
+    "Smoother and faster interface"
   ],
-  "exe_sha256": "cfda41003faaea057a92c4812241a09f2898539d6c39e78027e1582331e49f1a"
+  "exe_sha256": "1c407429964031b266e94cb7ef8bb2b29e5b68276da10eeb955759b55aaf0441"
 }

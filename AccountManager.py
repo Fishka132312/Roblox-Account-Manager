@@ -1,46 +1,58 @@
-# Account Manager by fi6ka. Copyright (C) 2026 fi6ka. Licensed under GPL-3.0, see LICENSE.
-import base64
-import colorsys
-import ctypes
-import datetime as _dt
-import glob
+# Account Manager on PySide6. Run: py am_qt.py
+import html
 import hashlib
-import json
-import math
+import glob
 import os
-import queue
-import random
 import re
 import shutil
-import socket
 import subprocess
 import sys
 import tempfile
 import threading
 import time
+import json
+from types import SimpleNamespace
+from concurrent.futures import ThreadPoolExecutor
+
+from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QBrush, QColor, QCursor, QFont, QIcon, QImage, QPainter, QPainterPath, QPen, QPixmap
+from PySide6.QtWidgets import (QAbstractSpinBox, QAbstractItemView, QApplication, QComboBox, QDialog, QDialogButtonBox, QFormLayout,
+                               QHBoxLayout, QInputDialog, QLayout, QLineEdit, QListWidget, QListWidgetItem, QMessageBox,
+                               QPlainTextEdit, QProgressBar, QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
+                               QLabel, QSplitter, QFileDialog, QFrame, QGridLayout, QSizePolicy, QRadioButton, QScrollArea, QStyledItemDelegate,
+                               QCheckBox, QColorDialog, QMenu, QStyle, QSystemTrayIcon, QSpinBox, QTabWidget, QButtonGroup)
+
+import ctypes
+from ctypes import wintypes
+import base64
+import datetime as _dt
+import math
+import queue
+import random
+import socket
 import io
 import traceback
 import urllib.parse
 import uuid
-from collections import deque
-from ctypes import wintypes
-import tkinter as tk
-from tkinter import ttk, messagebox, simpledialog, filedialog, colorchooser
-from tkinter import font as tkfont
-
 import requests
+
+# ===================== logic (no interface) =====================
 
 try:
     import psutil
 except ImportError:
     psutil = None
 
+
 try:
-    from PIL import Image, ImageTk
+    from PIL import Image
 except ImportError:
     Image = ImageTk = None
 
+
 BASE_DIR = os.path.dirname(os.path.abspath(sys.executable if getattr(sys, "frozen", False) else __file__))
+
+
 APP_DIR = os.path.join(BASE_DIR, "RobloxMultiData")
 
 
@@ -50,75 +62,107 @@ def resource_path(name):
     return p if os.path.isfile(p) else os.path.join(BASE_DIR, name)
 
 
-try:
-    import pystray
-except Exception:
-    pystray = None
 COOKIES_DIR = os.path.join(APP_DIR, "cookies")
+
+
 ACCOUNTS_FILE = os.path.join(APP_DIR, "accounts.json")
+
+
 LOGIN_LOG = os.path.join(APP_DIR, "login_error.log")
-APP_TITLE = "Account Manager"
-APP_VERSION = "1.0.6"    # raised by build_release.py
+
+
+APP_VERSION = "1.1.0"    # raised by build_release.py
+
+
 SETTINGS_FILE = os.path.join(APP_DIR, "settings.json")
+
+
 STATS_FILE = os.path.join(APP_DIR, "sessions.json")
+
+
 PRESET_IMG_DIR = os.path.join(APP_DIR, "preset_images")
+
+
 ROBLOX_EXE = "RobloxPlayerBeta.exe"
 
-BG = "#0b0d12"
-BG2 = "#11141b"
-BG3 = "#171b24"
-FG = "#e9ecf3"
+
 FG_DIM = "#8a91a6"
+
+
 ACCENT = "#5b8cff"
+
+
 ACCENT_TXT = "#a9c0ff"
-ACCENT2 = "#7d9eff"
-PINK = "#f472b6"
-AMBER = "#f2b134"
-ORANGE = "#f2843a"
-TEAL = "#2dd4bf"
+
+
 GREEN = "#35c46f"
+
+
 BLUE = "#6ea8ff"
-RED = "#f07a82"
-OK_GREEN = "#35c46f"
-GRAY_TXT = "#a4abbd"
-GRAY_RING = "#596176"
-GRAY_TINT = "#8b92a6"
-BAD_RED = "#e5484d"
-BORDER = "#262c39"
-CARD_SEL = "#172338"
-GRAD_A = "#4f7ae0"
-GRAD_B = "#4f7ae0"
+
 
 K32 = ctypes.WinDLL("kernel32", use_last_error=True)
+
+
 K32.CreateMutexW.argtypes = [ctypes.c_void_p, wintypes.BOOL, wintypes.LPCWSTR]
+
+
 K32.CreateMutexW.restype = ctypes.c_void_p
+
+
 K32.CreateEventW.argtypes = [ctypes.c_void_p, wintypes.BOOL, wintypes.BOOL, wintypes.LPCWSTR]
+
+
 K32.CreateEventW.restype = ctypes.c_void_p
+
+
 K32.WaitForSingleObject.argtypes = [ctypes.c_void_p, wintypes.DWORD]
+
+
 K32.WaitForSingleObject.restype = wintypes.DWORD
+
+
 K32.SetEvent.argtypes = [ctypes.c_void_p]
+
+
 K32.ResetEvent.argtypes = [ctypes.c_void_p]
+
+
 K32.CloseHandle.argtypes = [ctypes.c_void_p]
+
+
 K32.CreateFileW.argtypes = [
     wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p
 ]
+
+
 K32.CreateFileW.restype = ctypes.c_void_p
+
+
 INVALID_HANDLE = ctypes.c_void_p(-1).value
+
+
 COOKIES_DAT = os.path.join(os.environ.get("LOCALAPPDATA", ""), "Roblox", "LocalStorage", "RobloxCookies.dat")
 
+
 ERROR_ALREADY_EXISTS = 183
+
+
 NO_WINDOW = 0x08000000
+
 
 JS_GET_PASSWORD = (
     "(function(){var e=document.querySelectorAll('input[type=password]');"
     "for(var i=0;i<e.length;i++){if(e[i].value){return e[i].value;}}return '';})()"
 )
 
+
 JS_FILL_USER = (
     "(function(u){var e=document.getElementById('login-username')||document.querySelector('input[name=username]');"
     "if(!e){return '';}var s=Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype,'value').set;"
     "s.call(e,u);e.dispatchEvent(new Event('input',{bubbles:true}));return 'done';})(%s)"
 )
+
 
 PRESENCE_LABELS = {0: ("Offline", FG_DIM), 1: ("Online", BLUE), 2: ("In game", GREEN), 3: ("In studio", ACCENT_TXT)}
 
@@ -254,14 +298,6 @@ def make_session(cookie):
     return s
 
 
-def get_user(cookie):
-    r = make_session(cookie).get("https://users.roblox.com/v1/users/authenticated", timeout=15)
-    if r.status_code != 200:
-        raise RuntimeError("HTTP %d: %s" % (r.status_code, r.text[:200]))
-    d = r.json()
-    return d["id"], d["name"]
-
-
 def post_with_csrf(session, url, body, timeout=15):
     headers = {"Referer": "https://www.roblox.com/", "Origin": "https://www.roblox.com"}
     r = session.post(url, json=body, headers=headers, timeout=timeout)
@@ -337,88 +373,17 @@ def user_id_by_name(name):
 
 
 UA = {"User-Agent": "Mozilla/5.0"}
-FONT = ("Segoe UI", 9)
-FONT_B = ("Segoe UI", 9, "bold")
-FONT_S = ("Segoe UI", 8)
-FONT_H = ("Segoe UI Semibold", 17)
-FONT_BIG = ("Segoe UI", 13, "bold")
-MONO = ("Consolas", 9)
+
+
 PRIORITIES = {"Idle": "Idle", "Below normal": "BelowNormal", "Normal": "Normal", "Above normal": "AboveNormal"}
+
+
 DEFAULT_SETTINGS = {
     "opts": {},
     "delay": 8, "recent_places": [], "presets": [], "priority": "Normal",
     "auto_priority": False, "antiafk": False, "afk_minutes": 10, "columns": 3,
     "accent": "#5b8cff",
 }
-
-
-# ---------------------------------------------------------------- auto update (GitHub)
-UPDATE_REPO = "Fishka132312/Roblox-Account-Manager"
-UPDATE_JSON_URL = "https://raw.githubusercontent.com/%s/main/installer/updater.json" % UPDATE_REPO
-UPDATE_EXE_URL = "https://github.com/%s/raw/main/installer/AccountManager.exe" % UPDATE_REPO
-
-
-UPDATE_CHECK_EVERY = 60    # seconds between checks while the app is open
-
-
-def file_sha256(path):
-    h = hashlib.sha256()
-    with open(path, "rb") as f:
-        for chunk in iter(lambda: f.read(1 << 20), b""):
-            h.update(chunk)
-    return h.hexdigest()
-
-
-def version_tuple(v):
-    return tuple(int(n) for n in re.findall(r"\d+", str(v)))
-
-
-def fetch_update_info():
-    r = requests.get(UPDATE_JSON_URL, timeout=15)
-    r.raise_for_status()
-    info = r.json()
-    if not info.get("exe_sha256"):
-        raise ValueError("updater.json has no exe_sha256")
-    return info
-
-
-def download_update(sha256, dest, progress):
-    r = requests.get(UPDATE_EXE_URL, stream=True, timeout=(10, 60))
-    r.raise_for_status()
-    total, done, last = int(r.headers.get("content-length") or 0), 0, -1
-    h = hashlib.sha256()
-    with open(dest, "wb") as f:
-        for chunk in r.iter_content(1 << 18):
-            f.write(chunk)
-            h.update(chunk)
-            done += len(chunk)
-            pct = done * 100 // total if total else 0
-            if pct != last:
-                last = pct
-                progress(pct)
-    if h.hexdigest() != sha256:
-        raise ValueError("The downloaded file does not match updater.json. Try again in a few minutes.")
-
-
-def swap_exe(exe, new):
-    # Windows lets a running exe be renamed, but not overwritten
-    old = "%s.%d.old" % (exe, int(time.time()))
-    os.replace(exe, old)
-    try:
-        os.replace(new, exe)
-    except OSError:
-        os.replace(old, exe)
-        raise
-
-
-def remove_old_exes():
-    if not getattr(sys, "frozen", False):
-        return
-    for path in glob.glob(glob.escape(sys.executable) + ".*.old"):
-        try:
-            os.remove(path)
-        except OSError:
-            pass    # still in use, removed at a later start
 
 
 # ---------------------------------------------------------------- settings
@@ -670,50 +635,71 @@ def collect_stats():
     return res
 
 
-def find_roblox_windows(pids):
-    user32 = ctypes.windll.user32
-    wins = []
-    enum_proc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
-
-    def cb(hwnd, _lp):
-        if user32.IsWindowVisible(hwnd):
-            pid = wintypes.DWORD()
-            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
-            if pid.value in pids:
-                buf = ctypes.create_unicode_buffer(256)
-                user32.GetWindowTextW(hwnd, buf, 256)
-                if buf.value:
-                    wins.append(hwnd)
-        return True
-
-    user32.EnumWindows(enum_proc(cb), 0)
-    return wins
-
-
 # ---------------------------------------------------------------- live window preview (Monitor tab)
 MON_PREV_W, MON_PREV_H = 348, 110   # preview area inside a monitor card
+
+
 MON_HIST = 90                       # samples kept for the sparklines (2 s each)
 
+
 _GDI = ctypes.WinDLL("gdi32", use_last_error=True)
+
+
 _U32 = ctypes.WinDLL("user32", use_last_error=True)
+
+
 _VP = ctypes.c_void_p
+
+
 _GDI.CreateCompatibleDC.argtypes = [_VP]
+
+
 _GDI.CreateCompatibleDC.restype = _VP
+
+
 _GDI.CreateCompatibleBitmap.argtypes = [_VP, ctypes.c_int, ctypes.c_int]
+
+
 _GDI.CreateCompatibleBitmap.restype = _VP
+
+
 _GDI.SelectObject.argtypes = [_VP, _VP]
+
+
 _GDI.SelectObject.restype = _VP
+
+
 _GDI.DeleteObject.argtypes = [_VP]
+
+
 _GDI.DeleteDC.argtypes = [_VP]
+
+
 _GDI.SetStretchBltMode.argtypes = [_VP, ctypes.c_int]
+
+
 _GDI.StretchBlt.argtypes = [_VP, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
                             _VP, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wintypes.DWORD]
+
+
 _GDI.GetDIBits.argtypes = [_VP, _VP, ctypes.c_uint, ctypes.c_uint, _VP, _VP, ctypes.c_uint]
+
+
 _U32.GetWindowDC.argtypes = [_VP]
+
+
 _U32.GetWindowDC.restype = _VP
+
+
 _U32.ReleaseDC.argtypes = [_VP, _VP]
+
+
 _U32.PrintWindow.argtypes = [_VP, _VP, wintypes.UINT]
+
+
 _U32.IsIconic.argtypes = [_VP]
+
+
 _U32.GetWindowRect.argtypes = [_VP, _VP]
 
 
@@ -812,37 +798,94 @@ LAYOUT_DEFAULTS = {
     "stretch_last": True, "borderless": True, "bypass_min": True, "full_monitor": False,
     "auto_capture": False, "wait_ms": 1500, "hotkeys": False, "live_apply": True, "keep_layout": True, "hide_covered": False,
 }
+
+
 WS_CAPTION, WS_THICKFRAME = 0x00C00000, 0x00040000
+
+
 SWP_NOSIZE, SWP_NOMOVE, SWP_NOZORDER, SWP_NOACTIVATE = 0x1, 0x2, 0x4, 0x10
+
+
 SWP_FRAMECHANGED, SWP_NOSENDCHANGING = 0x20, 0x400
 
+
 _WU = ctypes.WinDLL("user32", use_last_error=True)
+
+
 _WU.GetWindowLongW.argtypes = [_VP, ctypes.c_int]
+
+
 _WU.GetWindowLongW.restype = ctypes.c_long
+
+
 _WU.SetWindowLongW.argtypes = [_VP, ctypes.c_int, ctypes.c_long]
+
+
 _WU.SetWindowLongW.restype = ctypes.c_long
+
+
 _WU.SetWindowPos.argtypes = [_VP, _VP, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wintypes.UINT]
+
+
 _WU.SetWindowPos.restype = wintypes.BOOL
+
+
 _WU.GetWindowRect.argtypes = [_VP, ctypes.POINTER(wintypes.RECT)]
+
+
 _WU.MoveWindow.argtypes = [_VP, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wintypes.BOOL]
+
+
 _WU.ShowWindow.argtypes = [_VP, ctypes.c_int]
+
+
 _WU.WindowFromPoint.argtypes = [wintypes.POINT]
+
+
 _WU.WindowFromPoint.restype = _VP
+
+
 _WU.GetAncestor.argtypes = [_VP, wintypes.UINT]
+
+
 _WU.GetAncestor.restype = _VP
+
+
 _WU.GetAsyncKeyState.argtypes = [ctypes.c_int]
+
+
 _WU.GetAsyncKeyState.restype = ctypes.c_short
+
+
 _WU.SetForegroundWindow.argtypes = [_VP]
+
+
 _WU.GetForegroundWindow.restype = _VP
+
+
 for _fn in (_WU.IsWindow, _WU.IsIconic, _WU.IsZoomed):
     _fn.argtypes = [_VP]
     _fn.restype = wintypes.BOOL
+
+
 _WU.RegisterHotKey.argtypes = [_VP, ctypes.c_int, wintypes.UINT, wintypes.UINT]
+
+
 _WU.RegisterHotKey.restype = wintypes.BOOL
+
+
 _WU.UnregisterHotKey.argtypes = [_VP, ctypes.c_int]
+
+
 _WU.GetMessageW.argtypes = [ctypes.POINTER(wintypes.MSG), _VP, wintypes.UINT, wintypes.UINT]
+
+
 _WU.GetMessageW.restype = ctypes.c_int
+
+
 _WU.PeekMessageW.argtypes = [ctypes.POINTER(wintypes.MSG), _VP, wintypes.UINT, wintypes.UINT, wintypes.UINT]
+
+
 _WU.PostThreadMessageW.argtypes = [wintypes.DWORD, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
 
 
@@ -928,37 +971,6 @@ def compute_layout(n, area, cfg):
                 cw = (aw - gap * (k - 1)) / float(k)
                 x = l + cc * (cw + gap)
         out.append((int(round(x)), int(round(t + rr * sy)), int(round(cw)), int(round(h))))
-    return out
-
-
-def pick_free_cells(area, cfg, busy, count):
-    # custom size: cells for `count` windows, least covered by the `busy` rects (x, y, w, h) first
-    l, t, r, b = area
-    m, gap = cfg["margin"], cfg["gap"]
-    aw, ah = max(1, r - l - 2 * m), max(1, b - t - 2 * m)
-    w, h = max(1, cfg["w"]), max(1, cfg["h"])
-    cols = cfg["cols"] or max(1, (aw + gap) // (w + gap))
-    rows = max(1, (ah + gap) // (h + gap))
-    cells = compute_layout(cols * rows, area, cfg)
-    busy, out = list(busy), []
-    for _ in range(count):
-        best, best_cov = None, None
-        for c in cells:
-            if c in out:
-                continue
-            area_c = float(max(1, c[2] * c[3]))
-            cov = 0.0
-            for bx, by, bw, bh in busy:
-                ix = min(c[0] + c[2], bx + bw) - max(c[0], bx)
-                iy = min(c[1] + c[3], by + bh) - max(c[1], by)
-                if ix > 0 and iy > 0:
-                    cov += ix * iy / area_c
-            if best_cov is None or cov < best_cov - 1e-9:
-                best, best_cov = c, cov
-        if best is None:
-            best = cells[len(out) % len(cells)]
-        out.append(best)
-        busy.append(best)
     return out
 
 
@@ -1079,34 +1091,50 @@ def _int(v, default, lo=0, hi=99999):
         return default
 
 
-def send_afk_key(pids):
-    user32 = ctypes.windll.user32
-    wins = find_roblox_windows(set(pids))
-    for hwnd in wins:
-        user32.PostMessageW(hwnd, 0x100, 0x20, 0x00390001)
-        user32.PostMessageW(hwnd, 0x101, 0x20, 0xC0390001)
-    return len(wins)
-
-
 # ---------------------------------------------------------------- low-load mode (CPU cap, EcoQoS, priority)
 _KT = ctypes.WinDLL("kernel32", use_last_error=True)
+
+
 _KT.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+
+
 _KT.OpenProcess.restype = ctypes.c_void_p
+
+
 _KT.CloseHandle.argtypes = [ctypes.c_void_p]
+
+
 _KT.SetPriorityClass.argtypes = [ctypes.c_void_p, wintypes.DWORD]
+
+
 _KT.CreateJobObjectW.argtypes = [ctypes.c_void_p, wintypes.LPCWSTR]
+
+
 _KT.CreateJobObjectW.restype = ctypes.c_void_p
+
+
 _KT.SetInformationJobObject.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
+
+
 _KT.AssignProcessToJobObject.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+
+
 try:
     _KT.SetProcessInformation.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
 except AttributeError:
     pass
 
+
 PRIO_CLASS = {"Idle": 0x40, "BelowNormal": 0x4000, "Normal": 0x20, "AboveNormal": 0x8000}
+
+
 PRIO_NAMES = {0x40: "Idle", 0x4000: "Below normal", 0x20: "Normal", 0x8000: "Above normal", 0x80: "High",
               0x100: "Realtime"}
+
+
 _KT.GetPriorityClass.argtypes = [ctypes.c_void_p]
+
+
 _KT.GetPriorityClass.restype = wintypes.DWORD
 
 
@@ -1330,6 +1358,8 @@ class _TOKEN_PRIV(ctypes.Structure):
 
 
 K32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+
+
 K32.OpenProcess.restype = ctypes.c_void_p
 
 
@@ -1349,13 +1379,27 @@ def is_admin():
 
 
 _ADV = ctypes.WinDLL("advapi32", use_last_error=True)
+
+
 _ADV.OpenProcessToken.argtypes = [ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(ctypes.c_void_p)]
+
+
 _ADV.OpenProcessToken.restype = wintypes.BOOL
+
+
 _ADV.LookupPrivilegeValueW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR, ctypes.c_void_p]
+
+
 _ADV.LookupPrivilegeValueW.restype = wintypes.BOOL
+
+
 _ADV.AdjustTokenPrivileges.argtypes = [ctypes.c_void_p, wintypes.BOOL, ctypes.c_void_p, wintypes.DWORD,
                                        ctypes.c_void_p, ctypes.c_void_p]
+
+
 _ADV.AdjustTokenPrivileges.restype = wintypes.BOOL
+
+
 K32.GetCurrentProcess.restype = ctypes.c_void_p
 
 
@@ -1485,21 +1529,40 @@ def cleaner_server(port, token, parent_pid):
 
 # ---------------------------------------------------------------- roblox client settings (FPS cap, graphics)
 DEF = "Roblox default"
+
+
 GQ_OPTS = [DEF, "1 (lowest)"] + [str(i) for i in range(2, 10)] + ["10 (highest)"]
+
+
 TEX_OPTS = [DEF, "0 - lowest", "1 - low", "2 - medium", "3 - high"]
+
+
 AA_OPTS = [DEF, "1x", "2x", "4x"]
-API_OPTS = [DEF, "Direct3D 11", "Vulkan", "OpenGL"]
+
+
 P_DEFAULT = "Roblox default  (change nothing)"
+
+
 P_LIGHT = "Light"
+
+
 P_LOW = "Low CPU / GPU  (recommended for many accounts)"
+
+
 P_LOWEST = "Lowest possible"
+
+
 P_CUSTOM = "Custom"
+
+
 GFX_PRESETS = {
     P_DEFAULT: dict(gq=DEF, tex=DEF, aa=DEF, grass=False, union=False, light=False, sky=False, api=DEF),
     P_LIGHT: dict(gq="5", tex="2 - medium", aa="1x", grass=False, union=False, light=False, sky=False, api=DEF),
     P_LOW: dict(gq="3", tex="1 - low", aa="1x", grass=True, union=True, light=False, sky=False, api=DEF),
     P_LOWEST: dict(gq="1 (lowest)", tex="0 - lowest", aa="1x", grass=True, union=True, light=True, sky=True, api=DEF),
 }
+
+
 PERF_DEFAULTS = {
     "mem_auto": False, "mem_pct": 80, "mem_every": 0, "mem_trim": True, "mem_cache": True, "mem_modified": True,
     "fps": 0, "mute": False, "preset": P_DEFAULT,
@@ -1555,6 +1618,8 @@ def build_roblox_flags(cfg):
 
 _ALL_ON = dict(fps=30, tex="0 - lowest", aa="1x", grass=True, union=True, light=True, sky=True,
                frm_on=True, frm=1, mesh_on=True, mesh=1, dpi=True)
+
+
 KNOWN_ALLOWED_FLAGS = {
     "DFIntCSGLevelOfDetailSwitchingDistance", "DFIntCSGLevelOfDetailSwitchingDistanceL12",
     "DFIntCSGLevelOfDetailSwitchingDistanceL23", "DFIntCSGLevelOfDetailSwitchingDistanceL34",
@@ -1564,6 +1629,8 @@ KNOWN_ALLOWED_FLAGS = {
     "FIntFRMMinGrassDistance", "FFlagDebugGraphicsPreferVulkan", "FFlagDebugGraphicsPreferOpenGL",
     "FIntGrassMovementReducedMotionFactor",
 }
+
+
 FLAG_NOTES = {
     "FIntDebugForceMSAASamples": "Anti-aliasing samples (1, 2 or 4).",
     "DFIntDebugFRMQualityLevelOverride": "Forces the render quality level (1 lowest - 21 highest).",
@@ -1584,8 +1651,14 @@ FLAG_NOTES = {
     "FIntGrassMovementReducedMotionFactor": "How much grass moves in the wind (0 = still).",
     "FFlagHandleAltEnterFullscreenManually": "Roblox handles Alt+Enter fullscreen itself.",
 }
+
+
 FLAGS_URL = "https://clientsettingscdn.roblox.com/v2/settings/application/PCDesktopClient"
+
+
 ALL_FLAG_KEYS = {"FIntRenderLocalLightUpdatesMax", "FIntRenderLocalLightUpdatesMin", "FIntRenderGrassDetailStrands"}
+
+
 for _api in ("Direct3D 11", "Vulkan", "OpenGL"):
     ALL_FLAG_KEYS |= set(build_roblox_flags(dict(_ALL_ON, api=_api)))
 
@@ -1690,10 +1763,14 @@ OPT_DEFAULTS = {
     "relaunch": False, "watch_every": 60, "relaunch_left": False, "crash_breaker": True, "give_up": 3,
     "afk_action": "click", "afk_lock": True,
 }
+
+
 LAUNCH_LABELS = {
     "exe": "Direct client start  (RobloxPlayerBeta.exe)",
     "link": "roblox-player link  (like Account Manager)",
 }
+
+
 AFK_LABELS = {
     "click": "Mouse click in the window  (opens the window, really clicks)",
     "mouse": "Mouse nudge  (no gameplay effect)",
@@ -1981,8 +2058,6 @@ def login_window(out_path, username=""):
         log_error()
 
 
-# ---------------------------------------------------------------- theme
-BASE = {"BG": "#0b0d12", "BG2": "#11141b", "BG3": "#171b24", "BORDER": "#262c39"}
 ACCENTS = ["#5b8cff", "#8b7cf6", "#2fb6a7", "#34c76b", "#f0a73a", "#f0703c", "#ec5a78", "#e5484d", "#22b8e8"]
 
 
@@ -1996,1132 +2071,6 @@ def _rgb(c):
 def mix(a, b, t):
     ra, rb = _rgb(a), _rgb(b)
     return "#%02x%02x%02x" % tuple(max(0, min(255, int(ra[i] + (rb[i] - ra[i]) * t))) for i in range(3))
-
-
-def shift_hue(c, dh=0.07, ds=0.85):
-    import colorsys
-    r, g, b = [v / 255.0 for v in _rgb(c)]
-    h, sat, v = colorsys.rgb_to_hsv(r, g, b)
-    r, g, b = colorsys.hsv_to_rgb((h + dh) % 1.0, min(1.0, sat * ds), v)
-    return "#%02x%02x%02x" % (int(r * 255), int(g * 255), int(b * 255))
-
-
-def fit_text(f, text, maxw):
-    if maxw <= 0:
-        return ""
-    if f.measure(text) <= maxw:
-        return text
-    while text and f.measure(text + "\u2026") > maxw:
-        text = text[:-1]
-    return text + "\u2026" if text else ""
-
-
-def dark_titlebar(win):
-    # Dark caption for a Tk window: immersive dark mode (Win10 1903+) and explicit colours (Win11)
-    try:
-        win.update_idletasks()
-        u32 = ctypes.WinDLL("user32", use_last_error=True)
-        u32.GetParent.argtypes = [wintypes.HWND]
-        u32.GetParent.restype = wintypes.HWND
-        hwnd = u32.GetParent(win.winfo_id()) or win.winfo_id()
-        dwm = ctypes.WinDLL("dwmapi")
-        dwm.DwmSetWindowAttribute.argtypes = [wintypes.HWND, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD]
-
-        def put(attr, val):
-            v = ctypes.c_int(val)
-            dwm.DwmSetWindowAttribute(hwnd, attr, ctypes.byref(v), 4)
-
-        def bgr(c):
-            r, g, b = _rgb(c)
-            return (b << 16) | (g << 8) | r
-
-        put(20, 1)
-        put(19, 1)
-        put(35, bgr(BASE["BG"]))
-        put(36, bgr(FG))
-        put(34, bgr(BASE["BG2"]))
-    except Exception:
-        pass
-
-
-def inset_color():
-    return mix(BG3, "#000000", 0.32)
-
-
-def color_wheel(size, back):
-    # hue goes around the circle, saturation grows from the center to the edge
-    br, bg, bb = _rgb(back)
-    r = size / 2.0
-    px = []
-    for y in range(size):
-        for x in range(size):
-            dx, dy = x + 0.5 - r, r - y - 0.5
-            d = math.hypot(dx, dy)
-            a = max(0.0, min(1.0, r - d))    # soft edge
-            c = colorsys.hsv_to_rgb((math.atan2(dy, dx) / (2 * math.pi)) % 1.0, min(1.0, d / r), 1.0)
-            px.append(tuple(int(v * 255 * a + k * (1 - a)) for v, k in zip(c, (br, bg, bb))))
-    img = Image.new("RGB", (size, size))
-    img.putdata(px)
-    return img
-
-
-def ring_image(size=18):
-    # the white pointer of the color wheel, drawn once with smooth edges
-    from PIL import ImageDraw
-    big = Image.new("RGBA", (size * 4, size * 4), (255, 255, 255, 0))
-    ImageDraw.Draw(big).ellipse((4, 4, size * 4 - 5, size * 4 - 5), outline=(255, 255, 255, 255), width=10)
-    return big.resize((size, size), Image.LANCZOS)
-
-
-def apply_palette(accent):
-    g = globals()
-    g["BG"], g["BG2"], g["BG3"], g["BORDER"] = BASE["BG"], BASE["BG2"], BASE["BG3"], BASE["BORDER"]
-    g["ACCENT"] = accent
-    g["ACCENT_TXT"] = mix(accent, "#ffffff", 0.45)
-    g["CARD_SEL"] = mix(g["BG3"], accent, 0.16)
-    g["GRAD_A"] = mix(accent, "#000000", 0.14)
-    g["ACCENT2"] = mix(accent, "#ffffff", 0.18)
-    g["GRAD_B"] = g["GRAD_A"]
-    PRESENCE_LABELS[2] = ("In game", GREEN)
-    PRESENCE_LABELS[3] = ("In studio", g["ACCENT_TXT"])
-
-
-def accent_colors():
-    # every color on screen that is made from the accent, always in the same order
-    mixes = [mix(GRAD_A, "#ffffff", 0.16), mix(ACCENT, "#ffffff", 0.22), mix(ACCENT, "#ffffff", 0.25),
-             mix(ACCENT, BG, 0.45), mix(BG3, ACCENT, 0.42), mix(BG3, ACCENT, 0.26)]
-    for base, amounts in ((BG, (0.12, 0.14, 0.3)), (BG2, (0.06, 0.08, 0.12, 0.18, 0.28, 0.35)),
-                          (BG3, (0.10, 0.12, 0.14, 0.20, 0.28, 0.30, 0.4, 0.45)), (BORDER, (0.25, 0.4, 0.5))):
-        mixes += [mix(base, ACCENT, t) for t in amounts]
-    return [ACCENT, ACCENT_TXT, CARD_SEL, GRAD_A, ACCENT2] + mixes
-
-
-SELF_PAINT = {"RButton", "RSlider", "RowCard", "WinRow", "PresetCard", "GameTile", "ServerTile", "RToggle",
-              "GlowBadge", "MeterBar"}    # canvases that clear themselves and draw again from the palette
-_COLOR_OPTS = ("background", "foreground", "activebackground", "activeforeground", "highlightbackground",
-                "highlightcolor", "insertbackground", "selectbackground", "readonlybackground")
-_self_paint_cache = {}
-
-
-def _is_self_paint(widget):
-    t = type(widget)
-    if t not in _self_paint_cache:
-        _self_paint_cache[t] = any(c.__name__ in SELF_PAINT for c in t.__mro__)
-    return _self_paint_cache[t]
-
-
-def recolor_widgets(widget, table, live=False, keep=None):
-    # repaints existing widgets instead of building them again
-    # live=True (color wheel being dragged): self-painting widgets that are not on screen wait for the final pass
-    if keep is None:
-        keep = {c.lower() for c in (BG, BG2, BG3, BORDER, FG, FG_DIM, GREEN, BLUE, RED)}
-
-    def swap(old, is_text):
-        old = str(old).lower()
-        return None if is_text and old in keep else table.get(old)
-
-    try:
-        # all options in one call; tk.Misc.configure skips the custom configure() of our own widgets (it returns None)
-        cfg = tk.Misc.configure(widget)
-    except Exception:
-        cfg = None
-    if not isinstance(cfg, dict):
-        cfg = {}
-    for opt in _COLOR_OPTS:
-        info = cfg.get(opt)
-        if info and len(info) >= 5:
-            try:
-                new = swap(info[-1], opt == "foreground")
-                if new:
-                    widget.configure(**{opt: new})
-            except tk.TclError:
-                pass
-    if isinstance(widget, tk.Canvas):
-        selfpaint = _is_self_paint(widget)
-        if not selfpaint:    # self-painting widgets delete everything and draw again below
-            for item in widget.find_all():
-                try:
-                    icfg = tk.Canvas.itemconfigure(widget, item)
-                except Exception:
-                    continue
-                if not isinstance(icfg, dict):
-                    continue
-                is_text = "text" in icfg
-                for opt in ("fill", "outline"):
-                    info = icfg.get(opt)
-                    if info and len(info) >= 5:
-                        new = swap(info[-1], is_text)
-                        if new:
-                            try:
-                                widget.itemconfigure(item, **{opt: new})
-                            except tk.TclError:
-                                pass
-        paint = getattr(widget, "redraw", None) or getattr(widget, "draw", None)
-        if callable(paint) and not (live and selfpaint and not widget.winfo_ismapped()):
-            try:
-                paint()
-            except Exception:
-                traceback.print_exc()
-    for child in widget.winfo_children():
-        recolor_widgets(child, table, live, keep)
-
-
-class LiveRecolor:
-    # Remembers once which colors in the window are made from the accent. While the color wheel is dragged,
-    # only what is on screen gets its colors set again: no walk over the window, no reading of colors, and no
-    # drawing of cards and buttons from scratch. Everything else catches up when the drag is over (full=True).
-    def __init__(self, root, old):
-        self.root = root
-        self.w_entries = []     # (widget, [(option, slot)], on_screen)
-        self.i_entries = []     # (canvas, item, [(option, slot)], on_screen)
-        self.rects = {}
-        self.buttons = []       # (button, on_screen): buttons are pictures, so they have to be drawn again
-        self.last = None
-        slots = {}
-        for i, c in reversed(list(enumerate(old))):    # the first of equal colors wins, as in recolor_widgets
-            slots[c.lower()] = i
-        keep = {c.lower() for c in (BG, BG2, BG3, BORDER, FG, FG_DIM, GREEN, BLUE, RED)}
-        self._walk(root, slots, keep)
-
-    def _on_screen(self, w):
-        try:
-            if not w.winfo_viewable():
-                return False
-            tl = w.winfo_toplevel()
-            if tl not in self.rects:
-                top = tl.winfo_rooty()
-                self.rects[tl] = (top, top + tl.winfo_height())
-            top, bottom = self.rects[tl]
-            y = w.winfo_rooty()
-            return not (y + w.winfo_height() < top or y > bottom)
-        except tk.TclError:
-            return False
-
-    def _walk(self, w, slots, keep):
-        try:
-            cfg = tk.Misc.configure(w)    # skips the custom configure() of our own widgets
-        except Exception:
-            cfg = None
-        shown = None
-        if isinstance(cfg, dict):
-            found = []
-            for opt in _COLOR_OPTS:
-                info = cfg.get(opt)
-                if info and len(info) >= 5:
-                    c = str(info[-1]).lower()
-                    if opt == "foreground" and c in keep:
-                        continue
-                    if c in slots:
-                        found.append((opt, slots[c]))
-            if found:
-                shown = self._on_screen(w)
-                self.w_entries.append((w, found, shown))
-        if isinstance(w, tk.Canvas):
-            if type(w).__name__ == "RButton" and getattr(w, "kind", "") in ("accent", "tab_on"):
-                self.buttons.append((w, self._on_screen(w)))
-            try:
-                items = w.find_all()
-            except tk.TclError:
-                items = ()
-            if items:
-                if shown is None:
-                    shown = self._on_screen(w)
-                for item in items:
-                    try:
-                        icfg = tk.Canvas.itemconfigure(w, item)
-                    except Exception:
-                        continue
-                    if not isinstance(icfg, dict):
-                        continue
-                    is_text = "text" in icfg
-                    found = []
-                    for opt in ("fill", "outline"):
-                        info = icfg.get(opt)
-                        if info and len(info) >= 5:
-                            c = str(info[-1]).lower()
-                            if is_text and c in keep:
-                                continue
-                            if c in slots:
-                                found.append((opt, slots[c]))
-                    if found:
-                        self.i_entries.append((w, item, found, shown))
-        for child in w.winfo_children():
-            self._walk(child, slots, keep)
-
-    def apply(self, colors, full=False):
-        if not full and colors == self.last:
-            return
-        self.last = list(colors)
-        call = self.root.tk.call
-        for w, found, shown in self.w_entries:
-            if not (shown or full):
-                continue
-            args = []
-            for opt, slot in found:
-                args += ["-" + opt, colors[slot]]
-            try:
-                call(w._w, "configure", *args)
-            except tk.TclError:
-                pass    # the widget is gone
-        for w, item, found, shown in self.i_entries:
-            if not (shown or full):
-                continue
-            args = []
-            for opt, slot in found:
-                args += ["-" + opt, colors[slot]]
-            try:
-                call(w._w, "itemconfigure", item, *args)
-            except tk.TclError:
-                pass    # the item was redrawn or deleted since
-        if not full:
-            for w, shown in self.buttons:    # accent buttons are pictures with the color baked in
-                if shown:
-                    try:
-                        w.draw()
-                    except tk.TclError:
-                        pass
-                    except Exception:
-                        traceback.print_exc()
-
-
-def btn_kinds():
-    base = mix(BG3, "#ffffff", 0.05)
-    return {
-        "normal": (base, FG, mix(base, "#ffffff", 0.09), mix(BORDER, "#ffffff", 0.10)),
-        "accent": (GRAD_A, "#ffffff", mix(GRAD_A, "#ffffff", 0.16), mix(ACCENT, "#ffffff", 0.22)),
-        "danger": (mix(BG3, BAD_RED, 0.14), RED, mix(BG3, BAD_RED, 0.28), mix(BG3, BAD_RED, 0.45)),
-        "tab": (BG2, FG_DIM, mix(BG2, "#ffffff", 0.06), BG2),
-        "tab_on": (mix(BG3, ACCENT, 0.20), "#ffffff", mix(BG3, ACCENT, 0.28), mix(BG3, ACCENT, 0.45)),
-    }
-
-
-_IMG_CACHE = {}
-
-
-def soft_img(w, h, r, c1, c2=None, outline=None, glow=None, gm=3, hl=0.0):
-    # Anti-aliased rounded body with optional horizontal gradient, soft outer glow and a top-edge highlight
-    key = (w, h, r, c1, c2, outline, glow, gm, hl)
-    if key in _IMG_CACHE:
-        return _IMG_CACHE[key]
-    im = None
-    if Image is not None and ImageTk is not None:
-        try:
-            from PIL import ImageDraw, ImageFilter
-            S = 3
-            W, H = w + 2 * gm, h + 2 * gm
-            base = Image.new("RGBA", (W * S, H * S), (0, 0, 0, 0))
-            box = (gm * S, gm * S, (gm + w) * S - 1, (gm + h) * S - 1)
-            if glow:
-                gl = Image.new("RGBA", base.size, (0, 0, 0, 0))
-                ImageDraw.Draw(gl).rounded_rectangle(box, r * S, fill=_rgb(glow) + (105,))
-                gl = gl.filter(ImageFilter.GaussianBlur(max(1, gm * S * 0.8)))
-                base = Image.alpha_composite(base, gl)
-            bw, bh = w * S, h * S
-            body = Image.new("RGBA", (bw, bh), _rgb(c1) + (255,))
-            if c2:
-                other = Image.new("RGBA", (bw, bh), _rgb(c2) + (255,))
-                mask = Image.linear_gradient("L").rotate(90).resize((bw, bh))
-                body = Image.composite(other, body, mask)
-            m = Image.new("L", (bw, bh), 0)
-            ImageDraw.Draw(m).rounded_rectangle((0, 0, bw - 1, bh - 1), r * S, fill=255)
-            layer = Image.new("RGBA", base.size, (0, 0, 0, 0))
-            layer.paste(body, (gm * S, gm * S), m)
-            base = Image.alpha_composite(base, layer)
-            ov = Image.new("RGBA", base.size, (0, 0, 0, 0))
-            d = ImageDraw.Draw(ov)
-            if outline:
-                d.rounded_rectangle(box, r * S, outline=_rgb(outline) + (255,), width=S)
-            if hl:
-                y = box[1] + S + 1
-                d.line((box[0] + r * S, y, box[2] - r * S, y), fill=(255, 255, 255, int(255 * hl)), width=S)
-            base = Image.alpha_composite(base, ov).resize((W, H), Image.LANCZOS)
-            im = ImageTk.PhotoImage(base)
-        except Exception:
-            im = None
-    if len(_IMG_CACHE) > 600:
-        _IMG_CACHE.clear()
-    _IMG_CACHE[key] = im
-    return im
-
-
-def circle_photo(pil, size):
-    from PIL import ImageDraw
-    big = size * 4
-    mask = Image.new("L", (big, big), 0)
-    ImageDraw.Draw(mask).ellipse((0, 0, big - 1, big - 1), fill=255)
-    mask = mask.resize((size, size), Image.LANCZOS)
-    out = Image.new("RGBA", (size, size), (0, 0, 0, 0))
-    out.paste(pil.resize((size, size), Image.LANCZOS), (0, 0), mask)
-    return ImageTk.PhotoImage(out)
-
-
-# ---------------------------------------------------------------- rounded widgets
-def round_rect(c, x1, y1, x2, y2, r=12, **kw):
-    r = max(1, min(r, (x2 - x1) / 2, (y2 - y1) / 2))
-    pts = [x1 + r, y1, x2 - r, y1, x2, y1, x2, y1 + r, x2, y2 - r, x2, y2, x2 - r, y2,
-           x1 + r, y2, x1, y2, x1, y2 - r, x1, y1 + r, x1, y1]
-    return c.create_polygon(pts, smooth=True, **kw)
-
-
-class RButton(tk.Canvas):
-    # Button with hover (brighter + soft glow) and pressed (darker + 1px smaller) states
-    def __init__(self, parent, text, cmd, kind="normal", padx=14, pady=6, radius=10, font=FONT):
-        f = tkfont.Font(font=font)
-        self.M = 0 if kind in ("tab", "tab_on") else 4
-        self.w = f.measure(text) + 2 * padx
-        self.h = f.metrics("linespace") + 2 * pady
-        tk.Canvas.__init__(self, parent, width=self.w + 2 * self.M, height=self.h + 2 * self.M, bg=parent.cget("bg"),
-                           highlightthickness=0, bd=0, cursor="hand2")
-        self.text, self.cmd, self.kind, self.radius, self.font = text, cmd, kind, radius, font
-        self.hover = False
-        self.pressed = False
-        self._img = None
-        self.draw()
-        self.bind("<Enter>", lambda _e: self.set_hover(True))
-        self.bind("<Leave>", lambda _e: self.set_hover(False))
-        self.bind("<ButtonPress-1>", self.on_press)
-        self.bind("<ButtonRelease-1>", self.on_release)
-
-    def set_hover(self, v):
-        self.hover = v
-        if not v:
-            self.pressed = False
-        self.draw()
-
-    def set_kind(self, kind):
-        self.kind = kind
-        self.draw()
-
-    def on_press(self, _e):
-        self.pressed = True
-        self.draw()
-
-    def on_release(self, e):
-        was = self.pressed
-        self.pressed = False
-        self.draw()
-        M = self.M
-        if was and M <= e.x <= M + self.w and M <= e.y <= M + self.h and self.cmd:
-            self.cmd()
-
-    def draw(self):
-        fill, fg, hov, border = btn_kinds()[self.kind]
-        self.delete("all")
-        M, w, h, r = self.M, self.w, self.h, self.radius
-        if self.kind in ("tab", "tab_on"):
-            on = self.kind == "tab_on"
-            body = hov if (self.hover and not on) else fill
-            if on and self.hover:
-                body = hov
-            if self.pressed:
-                body = mix(body, "#000000", 0.25)
-            if on or self.hover or self.pressed:
-                round_rect(self, 1, 1, w - 1, h - 1, r, fill=body, outline=border if on else "")
-            if on:
-                self.create_line(14, h - 5, w - 14, h - 5, fill=ACCENT, width=2, capstyle="round")
-            self.create_text(w / 2, h / 2 - (1 if on else 0), text=self.text,
-                             fill=fg if (on or not (self.hover or self.pressed)) else FG, font=self.font)
-            return
-        if self.pressed:
-            body = mix(hov, "#000000", 0.30)
-        elif self.hover:
-            body = hov
-        else:
-            body = fill
-        glow = None
-        if self.hover and not self.pressed:
-            glow = {"accent": ACCENT, "danger": BAD_RED}.get(self.kind, mix(ACCENT, BG, 0.45))
-        ins = 1 if self.pressed else 0
-        edge = mix(border, "#ffffff", 0.15) if self.hover and not self.pressed else border
-        img = soft_img(w - 2 * ins, h - 2 * ins, r, body, None, edge, glow, M + ins, 0.0 if self.pressed else 0.08)
-        if img is not None:
-            self._img = img
-            self.create_image(0, 0, anchor="nw", image=img)
-        else:
-            round_rect(self, M + 1 + ins, M + 1 + ins, M + w - 1 - ins, M + h - 1 - ins, r, fill=body, outline=edge)
-        txt = "#ffffff" if (self.hover and self.kind == "normal") else fg
-        self.create_text(M + w / 2, M + h / 2 + ins, text=self.text, fill=txt, font=self.font)
-
-
-class REntry(tk.Canvas):
-    def __init__(self, parent, var, width=None):
-        tk.Canvas.__init__(self, parent, height=32, bg=parent.cget("bg"), highlightthickness=0, bd=0)
-        self.focused = False
-        self.inset = inset_color()
-        self.entry = tk.Entry(
-            self, textvariable=var, bg=self.inset, fg=FG, insertbackground=ACCENT, relief="flat", bd=0, font=FONT,
-            highlightthickness=0, disabledbackground=self.inset, disabledforeground=FG_DIM,
-            readonlybackground=self.inset, selectbackground=ACCENT, selectforeground="#ffffff",
-        )
-        self.win = self.create_window(11, 16, window=self.entry, anchor="w")
-        if width:
-            tk.Canvas.configure(self, width=width * 7 + 22)
-        tk.Canvas.bind(self, "<Configure>", self._cfg)
-        tk.Canvas.bind(self, "<Button-1>", lambda _e: self.entry.focus_set())
-        self.entry.bind("<FocusIn>", lambda _e: self._focus(True))
-        self.entry.bind("<FocusOut>", lambda _e: self._focus(False))
-
-    def _focus(self, v):
-        self.focused = v
-        self._cfg()
-
-    def _cfg(self, e=None):
-        w = e.width if e else self.winfo_width()
-        h = e.height if e else self.winfo_height()
-        if w < 20:
-            return
-        self.delete("box")
-        if self.focused:
-            round_rect(self, 0, 0, w, h, 10, fill="", outline=mix(BG2, ACCENT, 0.35), width=2, tags="box")
-        round_rect(self, 2, 2, w - 2, h - 2, 8, fill=self.inset, outline=ACCENT if self.focused else BORDER, tags="box")
-        self.create_line(10, 3, w - 10, 3, fill=mix(self.inset, "#000000", 0.4), tags="box")
-        self.tag_lower("box")
-        self.coords(self.win, 12, h / 2)
-        self.itemconfigure(self.win, width=max(10, w - 24))
-
-    def bind(self, seq, func=None, add=None):
-        if seq in ("<FocusIn>", "<FocusOut>", "<Return>", "<Key>", "<KeyRelease>"):
-            return self.entry.bind(seq, func, "+")
-        return tk.Canvas.bind(self, seq, func, add)
-
-    def configure(self, cnf=None, **kw):
-        if "state" in kw:
-            self.entry.configure(state=kw.pop("state"))
-        if cnf or kw:
-            return tk.Canvas.configure(self, cnf, **kw)
-
-    config = configure
-
-
-class RFrame(tk.Canvas):
-    # Rounded container; put children into .inner
-    def __init__(self, parent, fill=None, border=None, radius=14, inset=8, **kw):
-        tk.Canvas.__init__(self, parent, bg=parent.cget("bg"), highlightthickness=0, bd=0, **kw)
-        self.fill = fill or BG3
-        self.border = border or BORDER
-        self.radius, self.inset = radius, inset
-        self.inner = tk.Frame(self, bg=self.fill)
-        self.win = self.create_window(inset, inset, window=self.inner, anchor="nw")
-        tk.Canvas.bind(self, "<Configure>", self._cfg)
-
-    def _cfg(self, e):
-        self.delete("box")
-        r = self.radius
-        round_rect(self, 1, 3, e.width - 1, e.height - 1, r, fill=mix(self.cget("bg"), "#000000", 0.45), outline="",
-                   tags="box")
-        round_rect(self, 1, 1, e.width - 1, e.height - 3, r, fill=self.fill, outline=self.border, tags="box")
-        self.create_line(r + 2, 2, e.width - r - 2, 2, fill=mix(self.fill, "#ffffff", 0.06), tags="box")
-        self.tag_lower("box")
-        self.itemconfigure(self.win, width=max(10, e.width - 2 * self.inset), height=max(10, e.height - 2 * self.inset))
-
-
-class RSlider(tk.Canvas):
-    def __init__(self, parent, var, lo, hi, cmd, width=260):
-        tk.Canvas.__init__(self, parent, width=width, height=26, bg=parent.cget("bg"), highlightthickness=0, bd=0,
-                           cursor="hand2")
-        self.var, self.lo, self.hi, self.cmd, self.w = var, lo, hi, cmd, width - 44
-        self.draw()
-        self.bind("<Button-1>", self.on_move)
-        self.bind("<B1-Motion>", self.on_move)
-        self.bind("<ButtonRelease-1>", lambda _e: self.cmd())
-
-    def on_move(self, e):
-        t = max(0.0, min(1.0, (e.x - 10) / float(self.w - 4)))
-        self.var.set(int(round(self.lo + t * (self.hi - self.lo))))
-        self.draw()
-
-    def draw(self):
-        self.delete("all")
-        t = (self.var.get() - self.lo) / float(self.hi - self.lo)
-        x = 10 + t * (self.w - 4)
-        round_rect(self, 8, 10, self.w + 8, 16, 3, fill=BG3, outline=BORDER)
-        if x > 12:
-            round_rect(self, 8, 10, max(14, x), 16, 3, fill=ACCENT, outline=ACCENT)
-        self.create_oval(x - 7, 6, x + 7, 20, fill="#ffffff", outline=ACCENT, width=2)
-        self.create_text(self.w + 26, 13, text=str(self.var.get()), fill=FG, font=FONT_S, anchor="w")
-
-
-class RowCard(tk.Canvas):
-    H = 78
-
-    def __init__(self, parent, uid, on_click, on_right, avatar, on_drag=None):
-        tk.Canvas.__init__(self, parent, height=self.H, bg=parent.cget("bg"), highlightthickness=0, bd=0, cursor="hand2")
-        self.uid = uid
-        self.sel = False
-        self.drag = False
-        self.dim = False
-        self.hov = False
-        self.avatar = avatar
-        self.fs = tkfont.Font(font=FONT_S)
-        self.fb = tkfont.Font(font=FONT_B)
-        self.fp = tkfont.Font(font=("Segoe UI Semibold", 8))
-        self.title = self.sub = self.st = self.stat = ""
-        self.st_color = FG_DIM
-        self.bind("<Configure>", lambda _e: self.redraw())
-        self.bind("<Enter>", lambda _e: self._hover(True))
-        self.bind("<Leave>", lambda _e: self._hover(False))
-        self.bind("<Button-1>", lambda e: (on_click(e, uid), on_drag and on_drag("start", e, uid)))
-        self.bind("<Button-3>", lambda e: on_right(e, uid))
-        if on_drag:
-            self.bind("<B1-Motion>", lambda e: on_drag("move", e, uid))
-            self.bind("<ButtonRelease-1>", lambda e: on_drag("end", e, uid))
-
-    def _hover(self, v):
-        if self.hov != v:
-            self.hov = v
-            self.redraw()
-
-    def update_state(self, **kw):
-        changed = False
-        for k, v in kw.items():
-            if getattr(self, k) != v:
-                setattr(self, k, v)
-                changed = True
-        if changed:
-            self.redraw()
-
-    def redraw(self):
-        w = self.winfo_width()
-        if w < 60:
-            return
-        H = self.H
-        mid = H / 2
-        self.delete("all")
-        if self.dim:
-            round_rect(self, 1, 1, w - 1, H - 1, 14, fill=BG2, outline=mix(OK_GREEN, BG2, 0.55))
-            return
-        if self.drag:
-            round_rect(self, 0, 0, w, H, 14, fill=mix(BG3, OK_GREEN, 0.14), outline=OK_GREEN, width=3)
-            return
-        st = self.st
-        if st == "Invalid cookie":
-            ring, txt, tint = RED, RED, RED
-        elif st.startswith(("Running", "In game", "In studio")):
-            ring, txt, tint = OK_GREEN, OK_GREEN, OK_GREEN
-        elif st.startswith("Online"):
-            ring, txt, tint = BLUE, BLUE, BLUE
-        elif st:
-            ring, txt, tint = GRAY_RING, GRAY_TXT, GRAY_TINT
-        else:
-            ring, txt, tint = BORDER, FG_DIM, GRAY_TINT
-        x1, y1, x2, y2 = 4, 4, w - 4, H - 6
-        if self.sel:
-            round_rect(self, 0, 0, w, H - 2, 17, fill=mix(BG2, ACCENT, 0.06), outline="")
-            round_rect(self, 2, 2, w - 2, H - 4, 15, fill=mix(BG2, ACCENT, 0.12), outline="")
-        else:
-            round_rect(self, x1 + 1, y1 + 3, x2 - 1, y2 + 3, 13, fill=mix(BG2, "#000000", 0.5), outline="")
-        fill = mix(BG3, ACCENT, 0.10) if self.sel else (mix(BG3, "#ffffff", 0.04) if self.hov else BG3)
-        edge = ACCENT if self.sel else (mix(BORDER, "#ffffff", 0.12) if self.hov else BORDER)
-        round_rect(self, x1, y1, x2, y2, 13, fill=fill, outline=edge)
-        self.create_line(x1 + 14, y1 + 1.5, x2 - 14, y1 + 1.5, fill=mix(fill, "#ffffff", 0.07))
-        if self.sel:
-            round_rect(self, x1 + 1, y1 + 14, x1 + 5, y2 - 14, 2, fill=ACCENT, outline="")
-        mid = (y1 + y2) / 2
-        aw = max(30, self.avatar.width())
-        rr = aw / 2 + 3
-        ax = x1 + 20 + rr
-        self.create_oval(ax - rr, mid - rr, ax + rr, mid + rr, outline=ring, width=2)
-        self.create_image(ax, mid, image=self.avatar)
-        tx = ax + rr + 16
-        right = x2 - 18
-        pill_l = right
-        if st:
-            ph = self.fp.metrics("linespace") + 12
-            pw = self.fp.measure(st) + 12 + 6 + 7 + 12
-            pill_l = right - pw
-            py = mid - 12
-            round_rect(self, pill_l, py - ph / 2, right, py + ph / 2, ph / 2, fill=mix(fill, tint, 0.16),
-                       outline=mix(fill, tint, 0.42))
-            self.create_oval(pill_l + 12, py - 3, pill_l + 18, py + 3, fill=tint, outline="")
-            self.create_text(pill_l + 25, py, text=st, anchor="w", fill=txt, font=("Segoe UI Semibold", 8))
-        self.create_text(tx, mid - 12, text=fit_text(self.fb, self.title, pill_l - tx - 16), anchor="w", fill=FG,
-                         font=FONT_B)
-        stat_w = self.fs.measure(self.stat) if self.stat else 0
-        name, _sep, used = self.sub.partition("   ")
-        room = right - tx - (stat_w + 14 if stat_w else 0)
-        name = fit_text(self.fs, name, room)
-        self.create_text(tx, mid + 11, text=name, anchor="w", fill=FG_DIM, font=FONT_S)
-        if used:
-            ux = tx + self.fs.measure(name) + 10
-            used = fit_text(self.fs, used, tx + room - ux)
-            if used:
-                self.create_text(ux, mid + 11, text=used, anchor="w", fill=mix(FG_DIM, fill, 0.4), font=FONT_S)
-        if self.stat:
-            self.create_text(right, mid + 11, text=self.stat, anchor="e", fill=FG_DIM, font=FONT_S)
-
-
-class WinRow(tk.Canvas):
-    H = 46
-
-    def __init__(self, parent, app, pid, on_toggle):
-        tk.Canvas.__init__(self, parent, height=self.H, bg=parent.cget("bg"), highlightthickness=0, bd=0, cursor="hand2")
-        self.app, self.pid = app, pid
-        self.state = {}
-        self.bind("<Configure>", lambda _e: self.redraw())
-        self.bind("<Double-1>", lambda _e: on_toggle(pid))
-        self.bind("<Motion>", self.on_motion)
-        self.bind("<Leave>", lambda _e: self.delete("tip"))
-
-    def update_state(self, **kw):
-        if kw != self.state:
-            self.state = kw
-            self.redraw()
-
-    def redraw(self):
-        w = self.winfo_width()
-        s = self.state
-        if w < 120 or not s:
-            return
-        self.delete("all")
-        mid = self.H / 2
-        round_rect(self, 1, 1, w - 1, self.H - 1, 12, fill=BG3, outline=BORDER)
-        self.create_text(18, mid, text="%d" % s["n"], fill=FG_DIM, font=FONT_B)
-        img = self.app.pre_avatar(s["uid"], 30) if s["uid"] is not None else None
-        if img is not None:
-            self.create_image(58, mid, image=img)
-        else:
-            self.create_oval(43, mid - 15, 73, mid + 15, fill=BG, outline=BORDER)
-            self.create_text(58, mid, text=(s["name"][:1] or "?").upper(), fill=FG_DIM, font=FONT_B)
-        self.create_text(90, mid, text="PID %d" % s["pid"], anchor="w", fill=FG_DIM, font=FONT_S)
-        self.create_text(170, mid, text=s["pos"], anchor="w", fill=FG, font=FONT_S)
-        self.create_text(w - 14, mid, text="In grid" if s["in_grid"] else "Out of grid", anchor="e",
-                         fill=GREEN if s["in_grid"] else FG_DIM, font=FONT_S)
-
-    def on_motion(self, e):
-        self.delete("tip")
-        s = self.state
-        if s and 43 <= e.x <= 73:
-            t = self.create_text(84, self.H / 2, text=s["name"], anchor="w", fill=FG, font=FONT_S, tags="tip")
-            bx = self.bbox(t)
-            r = self.create_rectangle(bx[0] - 7, bx[1] - 3, bx[2] + 7, bx[3] + 3, fill=BG, outline=ACCENT, tags="tip")
-            self.tag_raise(t, r)
-
-
-class PresetCard(tk.Canvas):
-    H = 108
-
-    def __init__(self, parent, app, idx, preset, names, on_click, on_double):
-        tk.Canvas.__init__(self, parent, height=self.H, bg=parent.cget("bg"), highlightthickness=0, bd=0, cursor="hand2")
-        self.app, self.idx, self.p, self.names = app, idx, preset, names
-        self.sel = idx == app.pre_sel_idx
-        self.hits = []
-        self.fn = tkfont.Font(font=FONT_S)
-        self.bind("<Configure>", lambda _e: self.redraw())
-        self.bind("<Button-1>", lambda _e: on_click(idx))
-        self.bind("<Double-1>", lambda _e: on_double(idx))
-        self.bind("<Motion>", self.on_motion)
-        self.bind("<Leave>", lambda _e: self.delete("tip"))
-
-    def set_sel(self, v):
-        if self.sel != v:
-            self.sel = v
-            self.redraw()
-
-    def opts(self):
-        return self.app.settings.get("preset_opts") or {}
-
-    def redraw(self):
-        w = self.winfo_width()
-        if w < 120:
-            return
-        app, p = self.app, self.p
-        self.delete("all")
-        self.hits = []
-        fill = CARD_SEL if self.sel else BG3
-        if self.sel:
-            round_rect(self, 0, 0, w, self.H, 18, fill=mix(BG2, ACCENT, 0.08), outline="")
-        round_rect(self, 5, 7, w - 5, self.H - 1, 14, fill=mix(BG2, "#000000", 0.5), outline="")
-        round_rect(self, 3, 3, w - 3, self.H - 5, 14, fill=fill, outline=ACCENT if self.sel else BORDER)
-        self.create_line(18, 4.5, w - 18, 4.5, fill=mix(fill, "#ffffff", 0.08))
-        thumb = app.pre_thumb(p.get("image"), 64)
-        if thumb is not None:
-            self.create_image(20 + 32, 22 + 32, image=thumb)
-        else:
-            round_rect(self, 20, 22, 84, 86, 14, fill=mix(BG, ACCENT, 0.12), outline=mix(BORDER, ACCENT, 0.4))
-            self.create_text(52, 54, text=(p["name"][:1] or "?").upper(), fill=ACCENT_TXT, font=FONT_H)
-        ids = p.get("accounts") or []
-        saved = time.strftime("%Y-%m-%d %H:%M", time.localtime(p["saved"])) if p.get("saved") else "-"
-        label = "%d account(s)" % len(ids) if ids else "selected accounts"
-        ph = self.fn.metrics("linespace") + 10
-        pw = self.fn.measure(label) + 20
-        pr = w - 20
-        round_rect(self, pr - pw, 22, pr, 22 + ph, ph / 2, fill=mix(fill, ACCENT, 0.14), outline=mix(fill, ACCENT, 0.4))
-        self.create_text(pr - pw / 2, 22 + ph / 2, text=label, fill=ACCENT_TXT, font=FONT_S)
-        self.create_text(pr, 22 + ph + 14, text=saved, anchor="e", fill=mix(FG_DIM, fill, 0.2), font=FONT_S)
-        tf = tkfont.Font(font=("Segoe UI Semibold", 11))
-        self.create_text(104, 32, text=fit_text(tf, p["name"], pr - pw - 104 - 14), anchor="w", fill=FG,
-                         font=("Segoe UI Semibold", 11))
-        x0, cy = 104, 72
-        room = w - x0 - 20
-        if not ids:
-            self.create_text(x0, cy, text="(uses the accounts selected on the left)", anchor="w", fill=FG_DIM, font=FONT_S)
-        else:
-            size, step = 28, 19
-            fit = max(1, (room - size) // step + 1)
-            shown = ids if len(ids) <= fit else ids[:max(1, fit - 1)]
-            for k, uid in enumerate(shown):
-                x = x0 + k * step
-                img = app.pre_avatar(uid, size)
-                nm = self.names.get(uid, "(deleted account)")
-                self.create_oval(x - 2, cy - size / 2 - 2, x + size + 2, cy + size / 2 + 2, fill=fill,
-                                 outline=mix(fill, "#ffffff", 0.14))
-                if img is not None:
-                    self.create_image(x + size / 2, cy, image=img)
-                else:
-                    self.create_oval(x, cy - size / 2, x + size, cy + size / 2, fill=BG, outline=BORDER)
-                    self.create_text(x + size / 2, cy, text=(nm[:1] or "?").upper(), fill=FG_DIM, font=FONT_S)
-                self.hits.append((x, x + step, nm))
-            if len(shown) < len(ids):
-                x = x0 + len(shown) * step
-                self.create_oval(x - 2, cy - size / 2 - 2, x + size + 2, cy + size / 2 + 2, fill=mix(fill, ACCENT, 0.18),
-                                 outline=mix(fill, ACCENT, 0.4))
-                self.create_text(x + size / 2, cy, text="+%d" % (len(ids) - len(shown)), fill=ACCENT_TXT, font=FONT_S)
-
-    def on_motion(self, e):
-        self.delete("tip")
-        for x1, x2, nm in self.hits:
-            if x1 <= e.x <= x2 and 56 <= e.y <= 90:
-                cx = min(max((x1 + x2) / 2, 60), max(60, self.winfo_width() - 60))
-                t = self.create_text(cx, 48, text=nm, fill=FG, font=FONT_S, tags="tip")
-                bx = self.bbox(t)
-                r = self.create_rectangle(bx[0] - 7, bx[1] - 3, bx[2] + 7, bx[3] + 3, fill=BG, outline=ACCENT, tags="tip")
-                self.tag_raise(t, r)
-                return
-
-
-def comma(txt):
-    return txt.replace(".", ",")
-
-
-def draw_spark(cv, vals, color, kind):
-    cv.delete("all")
-    w, h = cv.winfo_width(), cv.winfo_height()
-    if w < 20 or h < 8 or len(vals) < 2:
-        return
-    vals = list(vals)
-    lo, hi = min(vals), max(vals)
-    if kind == "cpu":
-        lo, hi = 0.0, max(hi * 1.2, 5.0)
-    else:
-        span = max(hi - lo, 64.0)
-        mid = (hi + lo) / 2.0
-        lo, hi = mid - span / 2.0, mid + span / 2.0
-    pad = 3
-    step = (w - 2 * pad) / float(MON_HIST - 1)
-    n = len(vals)
-    pts = []
-    for i, v in enumerate(vals):
-        x = w - pad - (n - 1 - i) * step
-        y = h - pad - (v - lo) / (hi - lo) * (h - 2 * pad)
-        pts += [x, y]
-    cv.create_polygon([pts[0], h - pad] + pts + [pts[-2], h - pad], fill=mix(BG2, color, 0.22), outline="")
-    cv.create_line(*pts, fill=color, width=1.6)
-
-
-class MonCard(RFrame):
-    # One live card per Roblox window: preview, CPU/RAM graphs, uptime, quick controls
-    W, H = 150, 262     # only minimums: the grid stretches the width, the height follows the content (_fit)
-
-    def __init__(self, parent, pid, app):
-        RFrame.__init__(self, parent, width=self.W, height=self.H, radius=16, inset=12)
-        self._pkey = None
-        self.pid, self.app, self.photo = pid, app, None
-        inn = self.inner
-        self.lb_title = mklabel(inn, "", font=("Segoe UI", 10, "bold"))
-        self.lb_title.pack(anchor="w")
-        self.subrow = tk.Frame(inn, bg=inn.cget("bg"))
-        self.subrow.pack(fill="x")
-        self.subrow.grid_columnconfigure(1, weight=1)
-        self.lb_sub = mklabel(self.subrow, "Roblox", dim=True, font=FONT_S)
-        self.lb_sub.grid(row=0, column=0, sticky="w")
-        self.lb_up = mklabel(self.subrow, "", dim=True, font=FONT_S)
-        self.lb_up.grid(row=0, column=1, sticky="e")
-        self._stack = False
-        self.subrow.bind("<Configure>", lambda _e: self._lay_sub())
-        self.prev = tk.Canvas(inn, width=40, height=MON_PREV_H, bg="#0e1016", highlightthickness=0, bd=0)
-        self.prev.pack(fill="x", pady=(6, 6))
-        self.prev.bind("<Configure>", lambda _e: self._draw_prev())
-        self.lb_cpu, self.sp_cpu = self._row(inn)
-        self.lb_ram, self.sp_ram = self._row(inn)
-        self.bot = tk.Frame(inn, bg=inn.cget("bg"))
-        self.bot.pack(fill="x", pady=(6, 0))
-        self.btns = [
-            mkbtn(self.bot, "Size", lambda: app.mon_resize(pid), "normal", padx=7, pady=3),
-            mkbtn(self.bot, "Focus", lambda: app.mon_focus(pid), "normal", padx=7, pady=3),
-            mkbtn(self.bot, "Min", lambda: app.mon_minimize(pid), "normal", padx=7, pady=3),
-            mkbtn(self.bot, "Close", lambda: app.mon_close(pid), "danger", padx=7, pady=3),
-        ]
-        self._bmode = None
-        self.bot.bind("<Configure>", lambda _e: self._lay_btns())
-
-    def _lay_btns(self):
-        # one row of 4 buttons when they fit, otherwise 2 x 2 - never cut off
-        w = self.bot.winfo_width()
-        if w < 30:
-            return
-        need = sum(b.w + 6 for b in self.btns)
-        mode = 1 if need <= w else 2
-        if mode == self._bmode:
-            return
-        self._bmode = mode
-        cols = 4 if mode == 1 else 2
-        for c in range(4):
-            self.bot.grid_columnconfigure(c, weight=1 if c < cols else 0)
-        for i, b in enumerate(self.btns):
-            b.grid(row=i // cols, column=i % cols, padx=3, pady=2)
-        self.after_idle(self._fit)
-
-    def _lay_sub(self):
-        # status and uptime side by side, or one under the other when the card is narrow
-        w = self.subrow.winfo_width()
-        if w < 30:
-            return
-        stack = w < self.lb_sub.winfo_reqwidth() + self.lb_up.winfo_reqwidth() + 8
-        if stack == self._stack:
-            return
-        self._stack = stack
-        if stack:
-            self.lb_up.grid_configure(row=1, column=0, columnspan=2, sticky="w")
-        else:
-            self.lb_up.grid_configure(row=0, column=1, columnspan=1, sticky="e")
-        self.after_idle(self._fit)
-
-    def _fit(self):
-        # the card is exactly as tall as its content, so nothing at the bottom gets clipped
-        try:
-            self.inner.update_idletasks()
-            need = self.inner.winfo_reqheight() + 2 * self.inset
-            if abs(int(float(self.cget("height"))) - need) > 1:
-                self.configure(height=need)
-        except tk.TclError:
-            pass
-
-    @staticmethod
-    def _row(parent):
-        row = tk.Frame(parent, bg=parent.cget("bg"))
-        row.pack(fill="x", pady=2)
-        lb = mklabel(row, "", font=FONT, width=13, anchor="w")
-        lb.pack(side="left")
-        sp = tk.Canvas(row, height=20, bg=BG2, highlightthickness=1, highlightbackground=BORDER, bd=0)
-        sp.pack(side="left", fill="x", expand=True)
-        return lb, sp
-
-    def refresh(self):
-        a, pid = self.app, self.pid
-        uid = a.pid_uid(pid)
-        acc = a.find(uid) if uid is not None else None
-        self.lb_title.config(text=acc["name"] if acc else "Roblox  PID %d" % pid)
-        cpu, mem = a.stats.get(pid, (None, 0))
-        self.lb_cpu.config(text="CPU  " + (comma("%.1f%%" % cpu) if cpu is not None else "-"))
-        self.lb_ram.config(text="RAM  " + comma("%.2f GB" % (mem / 1024.0)))
-        up = int(time.time() - a.mon_start.get(pid, time.time()))
-        if up >= 3600:
-            self.lb_up.config(text="open %dh %02dm" % (up // 3600, up % 3600 // 60))
-        else:
-            self.lb_up.config(text="open %dm %02ds" % (up // 60, up % 60))
-        st = a.ingame_since.get(uid) if uid is not None else None
-        if uid is None:
-            self.lb_sub.config(text="Roblox  (not started here)", fg=FG_DIM)
-        elif st and st[0] == pid:
-            g = int(time.time() - st[1])
-            self.lb_sub.config(text="In game  %s" % (("%dh %02dm" % (g // 3600, g % 3600 // 60)) if g >= 3600
-                                                    else ("%dm %02ds" % (g // 60, g % 60))), fg=GREEN)
-        elif st is None and uid in a.own_pres:
-            self.lb_sub.config(text="Not in a game", fg=FG_DIM)
-        else:
-            self.lb_sub.config(text="checking game status...", fg=FG_DIM)
-        hist = a.mon_hist.get(pid)
-        if hist:
-            draw_spark(self.sp_cpu, hist["cpu"], "#3b82f6", "cpu")
-            draw_spark(self.sp_ram, hist["mem"], "#8b5cf6", "mem")
-        self._draw_prev()
-        self._lay_sub()
-        self.after_idle(self._fit)
-
-    def _draw_prev(self):
-        # the preview picture is scaled down to the card width (never scaled up)
-        a, pid = self.app, self.pid
-        cw = max(40, self.prev.winfo_width())
-        im = a.mon_frame.get(pid)
-        key = (a.mon_frame_ver.get(pid, 0), cw, im is None)
-        if key == self._pkey:
-            return
-        self._pkey = key
-        self.prev.delete("all")
-        if im is None:
-            msg = "Install Pillow for previews" if Image is None else "waiting for window..."
-            self.prev.create_text(cw // 2, MON_PREV_H // 2, text=msg, fill=FG_DIM, font=FONT_S)
-            return
-        iw, ih = im.size
-        sc = min(1.0, (cw - 2) / float(iw), MON_PREV_H / float(ih))
-        if sc < 1.0:
-            im = im.resize((max(1, int(iw * sc)), max(1, int(ih * sc))), Image.BILINEAR)
-        self.photo = ImageTk.PhotoImage(im)
-        self.prev.create_image(cw // 2, MON_PREV_H // 2, image=self.photo)
-
-
-def wrap_lines(text, font, maxw, maxlines=2):
-    f = tkfont.Font(font=font)
-    lines, cur = [], ""
-    for w in text.split():
-        t = (cur + " " + w).strip()
-        if f.measure(t) <= maxw:
-            cur = t
-        else:
-            if cur:
-                lines.append(cur)
-            cur = w
-    lines.append(cur)
-    cut = len(lines) > maxlines
-    lines = lines[:maxlines]
-    for i, ln in enumerate(lines):
-        last = cut and i == len(lines) - 1
-        if last or f.measure(ln) > maxw:
-            while ln and f.measure(ln + "\u2026") > maxw:
-                ln = ln[:-1]
-            lines[i] = ln + "\u2026"
-    return lines
-
-
-class GameTile(tk.Canvas):
-    # One search result: game icon, name, players online, like ratio, place id
-    W, H, ICON = 170, 252, 150
-
-    def __init__(self, parent, game, on_click, on_double):
-        tk.Canvas.__init__(self, parent, width=self.W, height=self.H, bg=parent.cget("bg"),
-                           highlightthickness=0, bd=0, cursor="hand2")
-        self.game, self.photo = game, None
-        self.sel = self.hover = False
-        self.lines = wrap_lines(game["name"], FONT_B, self.W - 24, 2)
-        self.bind("<Enter>", lambda _e: self._set(hover=True))
-        self.bind("<Leave>", lambda _e: self._set(hover=False))
-        self.bind("<Button-1>", lambda _e: on_click(self))
-        self.bind("<Double-Button-1>", lambda _e: on_double(self))
-        self.draw()
-
-    def _set(self, **kw):
-        for k, v in kw.items():
-            setattr(self, k, v)
-        self.draw()
-
-    def set_sel(self, v):
-        self._set(sel=v)
-
-    def set_icon(self, photo):
-        self.photo = photo
-        self.draw()
-
-    def draw(self):
-        W, H, I = self.W, self.H, self.ICON
-        self.delete("all")
-        fill = CARD_SEL if self.sel else (mix(BG3, "#ffffff", 0.05) if self.hover else BG3)
-        border = ACCENT if self.sel else (mix(BORDER, ACCENT, 0.5) if self.hover else BORDER)
-        round_rect(self, 1, 1, W - 1, H - 1, 16, fill=fill, outline=border)
-        x0, y0 = (W - I) // 2, 10
-        if self.photo is not None:
-            self.create_image(W // 2, y0 + I // 2, image=self.photo)
-        else:
-            round_rect(self, x0, y0, x0 + I, y0 + I, 14, fill=BG2, outline=BORDER)
-            self.create_text(W // 2, y0 + I // 2, text=(self.game["name"][:1] or "?").upper(), fill=FG_DIM,
-                             font=("Segoe UI", 28, "bold"))
-        y = y0 + I + 8
-        for ln in self.lines:
-            self.create_text(12, y, text=ln, anchor="nw", fill=FG, font=FONT_B)
-            y += 16
-        sy = H - 34
-        p = self.game.get("players")
-        if isinstance(p, int):
-            self.create_oval(13, sy - 3, 19, sy + 3, fill=GREEN, outline="")
-            self.create_text(25, sy, text="{:,} playing".format(p), anchor="w", fill=FG_DIM, font=FONT_S)
-        up, down = self.game.get("up") or 0, self.game.get("down") or 0
-        if up + down > 0:
-            pct = int(round(100.0 * up / (up + down)))
-            self.create_text(W - 12, sy, text="%d%%" % pct, anchor="e", font=FONT_S,
-                             fill=GREEN if pct >= 80 else (FG if pct >= 60 else RED))
-        self.create_text(12, H - 16, text="ID  " + self.game["place"], anchor="w", fill=FG_DIM, font=FONT_S)
-
-
-def make_round_icon(data, size, radius):
-    # PNG bytes -> Pillow image with rounded corners; None when Pillow is not installed
-    if Image is None:
-        return None
-    from PIL import ImageDraw
-    im = Image.open(io.BytesIO(data)).convert("RGBA").resize((size, size), Image.LANCZOS)
-    big = size * 4
-    mask = Image.new("L", (big, big), 0)
-    ImageDraw.Draw(mask).rounded_rectangle((0, 0, big - 1, big - 1), radius=radius * 4, fill=255)
-    mask = mask.resize((size, size), Image.LANCZOS)
-    out = Image.new("RGBA", (size, size), (0, 0, 0, 0))
-    out.paste(im, (0, 0), mask)
-    return out
-
-
-class ServerTile(tk.Canvas):
-    # One public server: game icon, players count + bar, ping / fps, job id
-    W, H, ICON = 268, 112, 56
-
-    def __init__(self, parent, server, letter, on_click, on_double):
-        tk.Canvas.__init__(self, parent, width=self.W, height=self.H, bg=parent.cget("bg"),
-                           highlightthickness=0, bd=0, cursor="hand2")
-        self.server = server
-        self.letter = (letter or "?")[:1].upper()
-        self.icon = None
-        self.sel = self.hover = False
-        self.bind("<Enter>", lambda _e: self._set(hover=True))
-        self.bind("<Leave>", lambda _e: self._set(hover=False))
-        self.bind("<Button-1>", lambda _e: on_click(self))
-        self.bind("<Double-Button-1>", lambda _e: on_double(self))
-        self.draw()
-
-    def _set(self, **kw):
-        for k, v in kw.items():
-            setattr(self, k, v)
-        self.draw()
-
-    def set_sel(self, v):
-        self._set(sel=v)
-
-    def set_icon(self, photo):
-        self.icon = photo
-        self.draw()
-
-    def draw(self):
-        W, H, I = self.W, self.H, self.ICON
-        s = self.server
-        self.delete("all")
-        fill = CARD_SEL if self.sel else (mix(BG3, "#ffffff", 0.05) if self.hover else BG3)
-        border = ACCENT if self.sel else (mix(BORDER, ACCENT, 0.5) if self.hover else BORDER)
-        round_rect(self, 1, 1, W - 1, H - 1, 16, fill=fill, outline=border)
-        x0, y0 = 12, 12
-        if self.icon is not None:
-            self.create_image(x0 + I // 2, y0 + I // 2, image=self.icon)
-        else:
-            round_rect(self, x0, y0, x0 + I, y0 + I, 12, fill=BG2, outline=BORDER)
-            self.create_text(x0 + I // 2, y0 + I // 2, text=self.letter, fill=FG_DIM, font=("Segoe UI", 20, "bold"))
-        tx = x0 + I + 12
-        pl, mx = s.get("playing"), s.get("maxPlayers")
-        self.create_text(tx, y0 - 1, text="%s / %s" % (pl if pl is not None else "?", mx or "?"),
-                         anchor="nw", fill=FG, font=FONT_BIG)
-        self.create_text(W - 12, y0 + 10, text="players", anchor="e", fill=FG_DIM, font=FONT_S)
-        bx0, bx1, by = tx, W - 12, y0 + 30
-        round_rect(self, bx0, by, bx1, by + 6, 3, fill=BG2, outline="")
-        if isinstance(pl, int) and mx:
-            frac = max(0.0, min(1.0, pl / float(mx)))
-            if frac > 0:
-                col = GREEN if frac < 0.6 else ("#f0b84a" if frac < 0.9 else RED)
-                round_rect(self, bx0, by, bx0 + max(6, int((bx1 - bx0) * frac)), by + 6, 3, fill=col, outline="")
-        ping, fps = s.get("ping"), s.get("fps")
-        bits = []
-        if isinstance(ping, (int, float)):
-            bits.append("%d ms" % ping)
-        if isinstance(fps, (int, float)) and fps:
-            bits.append("%d FPS" % fps)
-        self.create_text(tx, y0 + 44, text="   \u2022   ".join(bits) or "no stats", anchor="nw",
-                         fill=FG_DIM, font=FONT_S)
-        self.create_line(12, 82, W - 12, 82, fill=BORDER)
-        jid = s.get("id", "")
-        self.create_text(12, H - 15, text="Job  " + (jid[:22] + "\u2026" if len(jid) > 22 else jid),
-                         anchor="w", fill=FG_DIM, font=FONT_S)
 
 
 # ---------------------------------------------------------------- play statistics (Home charts)
@@ -3243,542 +2192,6 @@ def _nice_axis(v):
     return step, step * max(1, int(math.ceil(v / float(step))))
 
 
-def _chart_empty(cv, w, h, text="No data yet - it appears once an account is in a game."):
-    cv.create_text(w / 2, h / 2, text=text, fill=FG_DIM, font=FONT_S)
-
-
-def draw_vbars(cv, labels, vals, color, hi=None, label_every=None):
-    cv.delete("all")
-    w, h = cv.winfo_width(), cv.winfo_height()
-    cv._bars = []
-    if w < 80 or h < 80:
-        return
-    if not any(vals):
-        _chart_empty(cv, w, h)
-        return
-    pl, pr, pt, pb = 38, 8, 22, 20
-    pw, ph = w - pl - pr, h - pt - pb
-    step, ymax = _nice_axis(max(vals))
-    for k in range(int(ymax // step) + 1):
-        y = pt + ph - ph * (k * step) / float(ymax)
-        cv.create_line(pl, y, w - pr, y, fill=BORDER)
-        cv.create_text(pl - 6, y, text=fmt_axis(k * step), anchor="e", fill=FG_DIM, font=FONT_S)
-    n = len(vals)
-    slot = pw / float(n)
-    bw = max(2.0, slot * 0.68)
-    every = label_every or max(1, int(math.ceil(n * 32.0 / pw)))
-    for i, v in enumerate(vals):
-        cx = pl + slot * (i + 0.5)
-        x1, x2 = cx - bw / 2, cx + bw / 2
-        bh = ph * v / float(ymax)
-        col = ACCENT_TXT if i == hi else color
-        if bh >= 1:
-            if bw >= 8:
-                round_rect(cv, x1, pt + ph - max(bh, 6), x2, pt + ph, 3, fill=col, outline="")
-            else:
-                cv.create_rectangle(x1, pt + ph - bh, x2, pt + ph, fill=col, outline="")
-        if (i % every == 0) if label_every else ((n - 1 - i) % every == 0):
-            cv.create_text(cx, h - pb + 11, text=labels[i], fill=FG_DIM, font=FONT_S)
-        cv._bars.append((pl + slot * i, pl + slot * (i + 1), labels[i], v))
-    cv._geo = (pt, pt + ph)
-    cv.create_text(pl, 8, anchor="w", text="", tags="ro", fill=FG, font=FONT_S)
-    if not getattr(cv, "_hover_bound", False):
-        cv._hover_bound = True
-
-        def move(e):
-            cv.delete("hov")
-            for x1, x2, lab, v in getattr(cv, "_bars", []):
-                if x1 <= e.x < x2:
-                    cv.itemconfigure("ro", text="%s   %s" % (lab, fmt_dur(v)))
-                    y1, y2 = cv._geo
-                    cv.create_rectangle(x1 + 1, y1, x2 - 1, y2, outline=ACCENT, tags="hov")
-                    return
-            cv.itemconfigure("ro", text="")
-
-        cv.bind("<Motion>", move)
-        cv.bind("<Leave>", lambda _e: (cv.delete("hov"), cv.itemconfigure("ro", text="")))
-
-
-def draw_hbars(cv, items, color, max_rows=8):
-    cv.delete("all")
-    w, h = cv.winfo_width(), cv.winfo_height()
-    if w < 120 or h < 60:
-        return
-    if not items:
-        _chart_empty(cv, w, h)
-        return
-    f = tkfont.Font(font=FONT)
-    rows = items[:max_rows]
-    lab_w = min(170, int(w * 0.4))
-    val_w = 66
-    x0 = lab_w + 8
-    rh = min(26, max(18, (h - 10) // max(len(rows), 1)))
-    mx = float(rows[0][1]) or 1.0
-    for i, (lab, v) in enumerate(rows):
-        yc = 8 + i * rh + rh / 2
-        while len(lab) > 1 and f.measure(lab) > lab_w:
-            lab = lab[:-2].rstrip() + "\u2026"
-        cv.create_text(2, yc, text=lab, anchor="w", fill=FG, font=FONT)
-        bl = max(3.0, (w - x0 - val_w) * v / mx)
-        round_rect(cv, x0, yc - 6, x0 + bl, yc + 6, 5, fill=color, outline="")
-        cv.create_text(x0 + bl + 6, yc, text=fmt_dur(v), anchor="w", fill=FG_DIM, font=FONT_S)
-    if len(items) > max_rows:
-        cv.create_text(2, 8 + len(rows) * rh + 6, text="+ %d more" % (len(items) - max_rows), anchor="w",
-                       fill=FG_DIM, font=FONT_S)
-
-
-class StatTile(RFrame):
-    def __init__(self, parent, caption):
-        RFrame.__init__(self, parent, radius=14, inset=10, height=64, width=90)
-        self.val = mklabel(self.inner, "-", font=FONT_BIG)
-        self.val.pack(anchor="w")
-        mklabel(self.inner, caption, dim=True, font=FONT_S).pack(anchor="w")
-
-    def set(self, text):
-        self.val.config(text=text)
-
-
-class ChartCard(RFrame):
-    def __init__(self, parent, title, subtitle, drawer, height=250):
-        RFrame.__init__(self, parent, radius=16, inset=12, height=height, width=240)
-        mklabel(self.inner, title, font=FONT_B).pack(anchor="w")
-        mklabel(self.inner, subtitle, dim=True, font=FONT_S).pack(anchor="w")
-        self.cv = tk.Canvas(self.inner, bg=self.fill, highlightthickness=0, bd=0)
-        self.cv.pack(fill="both", expand=True, pady=(6, 0))
-        self.drawer, self.data = drawer, None
-        self.cv.bind("<Configure>", lambda _e: self.redraw())
-
-    def set_data(self, *args):
-        self.data = args
-        self.redraw()
-
-    def redraw(self):
-        if self.data is not None:
-            self.drawer(self.cv, *self.data)
-
-
-# ---------------------------------------------------------------- ui helpers
-class RToggle(tk.Canvas):
-    # Modern radio / checkbox drawn on a canvas; works like the Tk widgets it replaces
-    def __init__(self, parent, text, var, cmd=None, value=None, radio=False, font=FONT):
-        self.f = tkfont.Font(font=font)
-        tk.Canvas.__init__(self, parent, bg=parent.cget("bg"), highlightthickness=0, bd=0, cursor="hand2", height=26)
-        self.text, self.var, self.cmd, self.value, self.radio, self.font = text, var, cmd, value, radio, font
-        self.state, self.hov, self.fg = "normal", False, None
-        self._fit()
-        self.bind("<Button-1>", self._click)
-        self.bind("<Enter>", lambda _e: self._hover(True))
-        self.bind("<Leave>", lambda _e: self._hover(False))
-        self._tid = var.trace_add("write", self._tr)
-        tk.Canvas.bind(self, "<Destroy>", self._gone, "+")
-
-    def _fit(self):
-        tk.Canvas.configure(self, width=30 + self.f.measure(self.text) + 8)
-        self.draw()
-
-    def _tr(self, *_a):
-        try:
-            self.draw()
-        except tk.TclError:
-            pass
-
-    def _gone(self, _e):
-        try:
-            self.var.trace_remove("write", self._tid)
-        except Exception:
-            pass
-
-    def _hover(self, v):
-        self.hov = v
-        self.draw()
-
-    def _click(self, _e):
-        if self.state == "disabled":
-            return
-        if self.radio:
-            self.var.set(self.value)
-        else:
-            self.var.set(not bool(self.var.get()))
-        if self.cmd:
-            self.cmd()
-
-    def invoke(self):
-        self._click(None)
-
-    def select(self):
-        self.var.set(self.value if self.radio else True)
-
-    def deselect(self):
-        if not self.radio:
-            self.var.set(False)
-
-    def configure(self, cnf=None, **kw):
-        ch = False
-        for k in ("state", "text", "fg"):
-            if k in kw:
-                setattr(self, k, kw.pop(k))
-                ch = True
-        if cnf or kw:
-            tk.Canvas.configure(self, cnf, **kw)
-        if ch:
-            self._fit()
-
-    config = configure
-
-    def draw(self):
-        self.delete("all")
-        on = (self.var.get() == self.value) if self.radio else bool(self.var.get())
-        dis = self.state == "disabled"
-        ink = mix(BORDER, "#ffffff", 0.32 if self.hov else 0.2)
-        cy = 13
-        if dis:
-            ink = BORDER
-        if self.radio:
-            if on and not dis:
-                self.create_oval(2, cy - 9, 20, cy + 9, outline=mix(BG2, ACCENT, 0.28), width=2)
-            self.create_oval(4, cy - 7, 18, cy + 7, fill=inset_color(), outline=ACCENT if on and not dis else ink, width=2)
-            if on:
-                self.create_oval(8, cy - 3, 14, cy + 3, fill=FG_DIM if dis else ACCENT, outline="")
-        else:
-            if on and not dis:
-                round_rect(self, 1, cy - 10, 21, cy + 10, 7, fill=mix(BG2, ACCENT, 0.18), outline="")
-            round_rect(self, 3, cy - 8, 19, cy + 8, 5, fill=(FG_DIM if dis else ACCENT) if on else inset_color(),
-                       outline=(FG_DIM if dis else ACCENT) if on else ink)
-            if on:
-                r, g, b = _rgb(ACCENT)
-                tick = "#071018" if (r * 0.299 + g * 0.587 + b * 0.114) > 150 else "#ffffff"
-                self.create_line(7, cy, 10, cy + 3, 15, cy - 3, fill=tick, width=2, capstyle="round", joinstyle="round")
-        self.create_text(28, cy, text=self.text, anchor="w", font=self.font,
-                         fill=FG_DIM if dis else (self.fg or FG))
-
-
-class GlowBadge(tk.Canvas):
-    # Solid status badge (green / red); falls back to a shorter label when there is little room
-    GM = 2
-
-    def __init__(self, parent, text="", fg=None):
-        tk.Canvas.__init__(self, parent, bg=parent.cget("bg"), highlightthickness=0, bd=0)
-        self.text, self.col, self.idx = text, fg or BAD_RED, 0
-        self.f = tkfont.Font(font=FONT_B)
-        self._img = None
-        self.draw()
-
-    def configure(self, cnf=None, **kw):
-        ch = False
-        if "text" in kw:
-            self.text = kw.pop("text")
-            ch = True
-        if "fg" in kw:
-            self.col = kw.pop("fg")
-            ch = True
-        if cnf or kw:
-            tk.Canvas.configure(self, cnf, **kw)
-        if ch:
-            self.draw()
-
-    config = configure
-
-    def labels(self):
-        head, sep, tail = self.text.partition(": ")
-        return [self.text, "Multi: " + tail, tail] if sep and tail else [self.text]
-
-    def static_widths(self):
-        # worst-case widths of the three label variants
-        pad = 28 + 2 * self.GM
-        return [self.f.measure(t) + pad for t in ("Multi-instance: NOT ACTIVE", "Multi: NOT ACTIVE", "NOT ACTIVE")]
-
-    def set_variant(self, idx):
-        if idx != self.idx:
-            self.idx = idx
-            self.draw()
-
-    def draw(self):
-        gm = self.GM
-        labels = self.labels()
-        label = labels[min(self.idx, len(labels) - 1)]
-        w, h = self.f.measure(label) + 28, 30
-        tk.Canvas.configure(self, width=w + 2 * gm, height=h + 2 * gm)
-        self.delete("all")
-        fill, edge = mix(self.col, "#000000", 0.22), mix(self.col, "#ffffff", 0.18)
-        img = soft_img(w, h, 15, fill, None, edge, None, gm, 0.10)
-        if img is not None:
-            self._img = img
-            self.create_image(0, 0, anchor="nw", image=img)
-        else:
-            round_rect(self, gm, gm, gm + w, gm + h, 15, fill=fill, outline=edge)
-        self.create_text(gm + w / 2, gm + h / 2, text=label, fill="#ffffff", font=FONT_B)
-
-
-def ram_color(pct):
-    # green < 50, amber 50-75, orange 75-90, red > 90; colors blend smoothly between the zones
-    stops = ((0, GREEN), (45, GREEN), (55, AMBER), (72, AMBER), (80, ORANGE), (88, ORANGE), (94, BAD_RED),
-             (100, BAD_RED))
-    pct = max(0.0, min(100.0, pct))
-    for (p1, c1), (p2, c2) in zip(stops, stops[1:]):
-        if pct <= p2:
-            return mix(c1, c2, (pct - p1) / float(p2 - p1)) if p2 > p1 else c2
-    return stops[-1][1]
-
-
-class MeterBar(tk.Canvas):
-    # Slim progress bar; width and color glide to the new value. Roblox share is drawn as a darker part of the bar
-    def __init__(self, parent):
-        tk.Canvas.__init__(self, parent, height=12, bg=parent.cget("bg"), highlightthickness=0, bd=0)
-        self.frac = self.part = self.tfrac = self.tpart = 0.0
-        self.color = self.tcolor = ram_color(0)
-        self._job = None
-        self.bind("<Configure>", lambda _e: self.draw())
-        self.bind("<Destroy>", self._gone, "+")
-
-    def _gone(self, _e):
-        if self._job is not None:
-            try:
-                self.after_cancel(self._job)
-            except tk.TclError:
-                pass
-            self._job = None
-
-    def set(self, frac, part, color=None):
-        self.tfrac, self.tpart = max(0.0, min(1.0, frac)), max(0.0, min(1.0, part))
-        self.tcolor = color or ram_color(self.tfrac * 100)
-        if self._job is None:
-            self._step()
-
-    def _step(self):
-        self._job = None
-        k = 0.3
-        self.frac += (self.tfrac - self.frac) * k
-        self.part += (self.tpart - self.part) * k
-        self.color = mix(self.color, self.tcolor, k)
-        gap = sum(abs(a - b) for a, b in zip(_rgb(self.color), _rgb(self.tcolor)))
-        done = abs(self.tfrac - self.frac) < 0.002 and abs(self.tpart - self.part) < 0.002 and gap < 6
-        if done:
-            self.frac, self.part, self.color = self.tfrac, self.tpart, self.tcolor
-        self.draw()
-        if not done:
-            try:
-                self._job = self.after(30, self._step)
-            except tk.TclError:
-                pass
-
-    def draw(self):
-        w = self.winfo_width()
-        if w < 30:
-            return
-        self.delete("all")
-        round_rect(self, 0, 1, w - 1, 11, 5, fill=inset_color(), outline=BORDER)
-        if self.frac > 0:
-            used = max(10, int((w - 4) * self.frac))
-            round_rect(self, 2, 3, 2 + used, 9, 3, fill=self.color, outline="")
-            if self.part > 0:
-                round_rect(self, 2, 3, 2 + max(8, int((w - 4) * min(self.part, self.frac))), 9, 3,
-                           fill=mix(self.color, "#000000", 0.38), outline="")
-
-
-def empty_state(parent, title, sub, height=150):
-    cv = tk.Canvas(parent, height=height, bg=parent.cget("bg"), highlightthickness=0, bd=0)
-
-    def draw(_e=None):
-        w = cv.winfo_width()
-        if w < 80:
-            return
-        cv.delete("all")
-        round_rect(cv, 2, 2, w - 2, height - 2, 14, fill=mix(BG2, BG3, 0.5), outline=mix(BORDER, ACCENT, 0.25),
-                   dash=(4, 4))
-        cx, cy = w / 2, height / 2 - 22
-        cv.create_oval(cx - 20, cy - 20, cx + 20, cy + 20, fill=mix(BG3, ACCENT, 0.12), outline=mix(BG3, ACCENT, 0.4))
-        cv.create_text(cx, cy, text="+", fill=ACCENT_TXT, font=("Segoe UI", 16))
-        cv.create_text(cx, cy + 38, text=title, fill=FG, font=("Segoe UI Semibold", 11))
-        cv.create_text(cx, cy + 58, text=sub, fill=FG_DIM, font=FONT_S, width=max(80, w - 40), justify="center")
-
-    cv.bind("<Configure>", draw)
-    return cv
-
-
-def accent_line(parent, w=36):
-    cv = tk.Canvas(parent, width=w, height=3, bg=parent.cget("bg"), highlightthickness=0, bd=0)
-    round_rect(cv, 0, 0, w, 3, 1, fill=ACCENT, outline="")
-    return cv
-
-
-class FlowFrame(tk.Frame):
-    # Lays children out left to right and wraps them onto new rows when the width is not enough
-    def __init__(self, parent, hgap=6, vgap=6, **kw):
-        tk.Frame.__init__(self, parent, height=1, **kw)
-        self.hgap, self.vgap = hgap, vgap
-        self.items = []
-        self._h = 1
-        self._fw = 0
-        tk.Frame.bind(self, "<Configure>", lambda e: self.reflow(e.width))
-
-    def add(self, widget):
-        self.items.append(widget)
-        self.after_idle(self.reflow)
-        return widget
-
-    def reflow(self, width=None):
-        try:
-            w = width or self.winfo_width()
-        except tk.TclError:
-            return
-        if w < 30 or not self.items:
-            return
-        self._fw = w
-        rows, cur, x = [], [], 0
-        for it in self.items:
-            iw = it.winfo_reqwidth()
-            if cur and x + iw > w:
-                rows.append(cur)
-                cur, x = [], 0
-            cur.append(it)
-            x += iw + self.hgap
-        if cur:
-            rows.append(cur)
-        y = 0
-        for row in rows:
-            rh = max(it.winfo_reqheight() for it in row)
-            x = 0
-            for it in row:
-                it.place(x=x, y=y + (rh - it.winfo_reqheight()) // 2)
-                x += it.winfo_reqwidth() + self.hgap
-            y += rh + self.vgap
-        need = max(1, y - self.vgap)
-        if need != self._h:
-            self._h = need
-            self.configure(height=need)
-
-
-def draw_icon(cv, kind, color):
-    # Small geometric icons for the 34x34 stat chips
-    if kind == "run":
-        cv.create_polygon(13, 10, 13, 24, 25, 17, fill=color, outline="")
-    elif kind == "cpu":
-        cv.create_rectangle(11, 11, 23, 23, outline=color, width=2)
-        cv.create_rectangle(15, 15, 19, 19, fill=color, outline="")
-        for p in (14, 20):
-            cv.create_line(p, 7, p, 11, fill=color, width=2)
-            cv.create_line(p, 23, p, 27, fill=color, width=2)
-            cv.create_line(7, p, 11, p, fill=color, width=2)
-            cv.create_line(23, p, 27, p, fill=color, width=2)
-    else:
-        for x, top in ((10, 19), (15, 14), (20, 9)):
-            round_rect(cv, x, top, x + 4, 25, 1, fill=color, outline="")
-
-
-def mkbtn(parent, text, cmd, kind="normal", padx=12, pady=5, width=None):
-    return RButton(parent, text, cmd, kind, padx=padx, pady=pady)
-
-
-def mkentry(parent, var, width=None):
-    return REntry(parent, var, width)
-
-
-def mklabel(parent, text="", dim=False, bg=None, font=FONT, fg=None, **kw):
-    return tk.Label(parent, text=text, bg=bg or parent.cget("bg"), fg=fg or (FG_DIM if dim else FG), font=font, **kw)
-
-
-def mkradio(parent, text, var, value):
-    return RToggle(parent, text, var, None, value, True, FONT_B)
-
-
-def mkcheck(parent, text, var, cmd):
-    return RToggle(parent, text, var, cmd, None, False, FONT)
-
-
-def mkscale(parent, var, lo, hi, cmd):
-    return RSlider(parent, var, lo, hi, cmd)
-
-
-def tree_box(parent, **kw):
-    rf = RFrame(parent)
-    rf.pack(fill="both", expand=True)
-    tree = ttk.Treeview(rf.inner, **kw)
-    tree.pack(fill="both", expand=True)
-    return tree
-
-
-class InfoIcon(tk.Canvas):
-    # Small round "i" with a hover tooltip
-    def __init__(self, parent, text):
-        tk.Canvas.__init__(self, parent, width=22, height=22, bg=parent.cget("bg"), highlightthickness=0, bd=0, cursor="hand2")
-        self.create_oval(3, 3, 19, 19, outline=FG_DIM, width=1.5)
-        self.create_text(11, 11, text="i", fill=FG_DIM, font=("Segoe UI", 8, "bold"))
-        self.text, self.tip = text, None
-        self.bind("<Enter>", self.show)
-        self.bind("<Leave>", self.hide)
-
-    def show(self, _e=None):
-        if self.tip is not None:
-            return
-        self.tip = tw = tk.Toplevel(self)
-        tw.overrideredirect(True)
-        try:
-            tw.attributes("-topmost", True)
-        except tk.TclError:
-            pass
-        tw.geometry("+%d+%d" % (self.winfo_rootx() + 26, self.winfo_rooty() + 22))
-        tk.Label(tw, text=self.text, bg=BG3, fg=FG, font=FONT_S, justify="left", wraplength=340, padx=9, pady=6,
-                 highlightthickness=1, highlightbackground=BORDER).pack()
-
-    def hide(self, _e=None):
-        if self.tip is not None:
-            self.tip.destroy()
-            self.tip = None
-
-
-def mkspin(parent, var, lo, hi, cmd, width=5):
-    sp = tk.Spinbox(parent, from_=lo, to=hi, textvariable=var, width=width, command=cmd, bg=BG3, fg=FG,
-                    insertbackground=FG, buttonbackground=BG3, relief="flat", bd=0, highlightthickness=1,
-                    highlightbackground=BORDER, highlightcolor=ACCENT, font=FONT, justify="left",
-                    disabledbackground=BG3, disabledforeground=FG_DIM, readonlybackground=BG3)
-    sp.bind("<KeyRelease>", lambda _e: cmd())
-    sp.bind("<FocusOut>", lambda _e: cmd())
-    return sp
-
-
-def mkcombo(parent, var, values, width, cmd):
-    cb = ttk.Combobox(parent, textvariable=var, state="readonly", width=width, values=values)
-    cb.bind("<<ComboboxSelected>>", lambda _e: (cb.selection_clear(), cmd()))
-    return cb
-
-
-def setup_style(root):
-    root.configure(bg=BG)
-    root.option_add("*TCombobox*Listbox.background", BG3)
-    root.option_add("*TCombobox*Listbox.foreground", FG)
-    root.option_add("*TCombobox*Listbox.selectBackground", ACCENT)
-    root.option_add("*TCombobox*Listbox.selectForeground", "#ffffff")
-    style = ttk.Style(root)
-    if style.theme_use() != "clam":
-        style.theme_use("clam")
-    thumb = mix(BG3, "#ffffff", 0.14)
-    style.configure(".", background=BG2, foreground=FG, fieldbackground=BG3, bordercolor=BORDER,
-                    lightcolor=BG3, darkcolor=BG3)
-    style.configure("TCombobox", fieldbackground=BG3, foreground=FG, background=BG3, arrowcolor=FG_DIM,
-                    bordercolor=BORDER, lightcolor=BG3, darkcolor=BG3, selectbackground=BG3,
-                    selectforeground=FG, padding=4)
-    style.map("TCombobox", fieldbackground=[("readonly", BG3)], foreground=[("readonly", FG)],
-              selectbackground=[("readonly", BG3)], selectforeground=[("readonly", FG)],
-              background=[("active", BG3), ("readonly", BG3)])
-    style.configure("Treeview", background=BG3, fieldbackground=BG3, foreground=FG, borderwidth=0, rowheight=28,
-                    bordercolor=BG3, lightcolor=BG3, darkcolor=BG3)
-    style.map("Treeview", background=[("selected", CARD_SEL)], foreground=[("selected", "#ffffff")])
-    style.configure("Treeview.Heading", background=BG3, foreground=FG_DIM, borderwidth=0, padding=5,
-                    lightcolor=BG3, darkcolor=BG3, bordercolor=BG3)
-    style.map("Treeview.Heading", background=[("active", BG3)])
-    style.layout("Slim.Vertical.TScrollbar", [("Vertical.Scrollbar.trough", {
-        "sticky": "ns", "children": [("Vertical.Scrollbar.thumb", {"expand": "1", "sticky": "nswe"})]})])
-    style.configure("Slim.Vertical.TScrollbar", background=thumb, troughcolor=BG2, bordercolor=BG2,
-                    lightcolor=thumb, darkcolor=thumb, width=8, gripcount=0)
-    style.map("Slim.Vertical.TScrollbar", background=[("active", mix(thumb, "#ffffff", 0.15))])
-    style.layout("Hide.Vertical.TScrollbar", [("Vertical.Scrollbar.trough", {
-        "sticky": "ns", "children": [("Vertical.Scrollbar.thumb", {"expand": "1", "sticky": "nswe"})]})])
-    style.configure("Hide.Vertical.TScrollbar", background=BG2, troughcolor=BG2, bordercolor=BG2,
-                    lightcolor=BG2, darkcolor=BG2, width=8, gripcount=0)
-    style.map("Hide.Vertical.TScrollbar", background=[("active", BG2)])
-    return style
-
-
 def used_text(ts):
     if not ts:
         return "never used"
@@ -3822,22 +2235,54 @@ class _MSLL(ctypes.Structure):
 
 
 _HOOKPROC = ctypes.WINFUNCTYPE(ctypes.c_ssize_t, ctypes.c_int, wintypes.WPARAM, wintypes.LPARAM)
+
+
 _WU.SetWindowsHookExW.argtypes = [ctypes.c_int, _HOOKPROC, ctypes.c_void_p, wintypes.DWORD]
+
+
 _WU.SetWindowsHookExW.restype = ctypes.c_void_p
+
+
 _WU.UnhookWindowsHookEx.argtypes = [ctypes.c_void_p]
+
+
 _WU.CallNextHookEx.argtypes = [ctypes.c_void_p, ctypes.c_int, wintypes.WPARAM, wintypes.LPARAM]
+
+
 _WU.CallNextHookEx.restype = ctypes.c_ssize_t
+
+
 _WU.SendInput.argtypes = [wintypes.UINT, ctypes.POINTER(_INPUT), ctypes.c_int]
+
+
 _WU.SendInput.restype = wintypes.UINT
+
+
 _WU.GetSystemMetrics.argtypes = [ctypes.c_int]
+
+
 _WU.MapVirtualKeyW.argtypes = [wintypes.UINT, wintypes.UINT]
+
+
 _WU.MapVirtualKeyW.restype = wintypes.UINT
+
+
 K32.GetModuleHandleW.argtypes = [wintypes.LPCWSTR]
+
+
 K32.GetModuleHandleW.restype = ctypes.c_void_p
+
+
 _WU.GetWindowThreadProcessId.argtypes = [ctypes.c_void_p, ctypes.POINTER(wintypes.DWORD)]
+
+
 _WU.GetWindowThreadProcessId.restype = wintypes.DWORD
+
+
 _KT.QueryFullProcessImageNameW.argtypes = [ctypes.c_void_p, wintypes.DWORD, wintypes.LPWSTR,
                                            ctypes.POINTER(wintypes.DWORD)]
+
+
 _KT.QueryFullProcessImageNameW.restype = wintypes.BOOL
 
 
@@ -3911,14 +2356,25 @@ class RobloxKeyHook(threading.Thread):
         if self.ready.wait(1) and self.tid:
             _WU.PostThreadMessageW(self.tid, 0x0012, 0, 0)
 
+
 MACRO_DIR = os.path.join(APP_DIR, "macros")
+
+
 MACRO_MOD_VKS = {0x10, 0x11, 0x12, 0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5, 0x5B, 0x5C}
+
+
 MACRO_BTN_MSG = {0x201: ("d", "l"), 0x202: ("u", "l"), 0x204: ("d", "r"), 0x205: ("u", "r"),
                  0x207: ("d", "m"), 0x208: ("u", "m")}
+
+
 MACRO_BTN_FLAG = {("d", "l"): 0x0002, ("u", "l"): 0x0004, ("d", "r"): 0x0008, ("u", "r"): 0x0010,
                   ("d", "m"): 0x0020, ("u", "m"): 0x0040}
+
+
 MACRO_HOTKEYS = ["Ctrl+Shift+Alt+R", "Ctrl+Shift+Alt+P", "Ctrl+Shift+Alt+S", "F6", "F7", "F8", "F9", "F10",
                  "F11", "F12", "Ctrl+F9", "Ctrl+F10", "Ctrl+F11", "Ctrl+F12"]
+
+
 MACRO_LEN = {"m": 4, "d": 5, "u": 5, "w": 4, "k": 6}
 
 
@@ -4152,255 +2608,6 @@ class MacroEngine:
         _WU.SendInput(1, ctypes.byref(inp), ctypes.sizeof(_INPUT))
 
 
-class MacroWindow:
-    def __init__(self, app):
-        self.app = app
-        self.engine = MacroEngine()
-        self.alive = True
-        self.hk = None
-        self.small = False
-        cfg = app.settings.get("macro") or {}
-        w = self.win = tk.Toplevel(app.root)
-        w.configure(bg=BG2)
-        w.resizable(False, False)
-        w.geometry("+%d+%d" % (app.root.winfo_rootx() + 60, app.root.winfo_rooty() + 60))
-        self.speed = tk.StringVar(master=w, value=str(cfg.get("speed", "1.00")))
-        self.times = tk.StringVar(master=w, value=str(cfg.get("times", "1")))
-        self.forever = tk.BooleanVar(master=w, value=bool(cfg.get("forever", False)))
-        self.pause = tk.StringVar(master=w, value=str(cfg.get("pause", "0")))
-        self.moves = tk.BooleanVar(master=w, value=bool(cfg.get("moves", True)))
-        self.hires = tk.BooleanVar(master=w, value=bool(cfg.get("hires", True)))
-        self.rec_key = tk.StringVar(master=w, value=cfg.get("rec_key", MACRO_HOTKEYS[0]))
-        self.play_key = tk.StringVar(master=w, value=cfg.get("play_key", MACRO_HOTKEYS[1]))
-        self.top = tk.BooleanVar(master=w, value=bool(cfg.get("top", False)))
-        self.hide = tk.BooleanVar(master=w, value=bool(cfg.get("hide", False)))
-        self.build()
-        for v in (self.speed, self.times, self.pause):
-            v.trace_add("write", lambda *_a: self.save_cfg())
-        w.protocol("WM_DELETE_WINDOW", self.close)
-        w.bind("<Destroy>", lambda e: self.close() if e.widget is self.win else None)
-        self.on_top()
-        self.rebind()
-        self.set_status("Ready")
-
-    def build(self):
-        pad = tk.Frame(self.win, bg=BG2)
-        pad.pack(fill="both", expand=True, padx=14, pady=12)
-        mklabel(pad, "Macro recorder", font=FONT_BIG).pack(anchor="w")
-        mklabel(pad, "Record your mouse and keyboard and play it back, like TinyTask. The hotkeys also work "
-                     "while a game has the focus.", dim=True, wraplength=340, justify="left").pack(anchor="w", pady=(2, 8))
-        bar = tk.Frame(pad, bg=BG2)
-        bar.pack(anchor="w")
-        mkbtn(bar, "Open...", self.open_file, padx=10).pack(side="left", padx=(0, 4))
-        mkbtn(bar, "Save...", self.save_file, padx=10).pack(side="left", padx=4)
-        self.rec_btn = mkbtn(bar, "Record", lambda: self.toggle_record(True), "danger", padx=10)
-        self.rec_btn.pack(side="left", padx=4)
-        self.play_btn = mkbtn(bar, "Play", self.toggle_play, padx=10)
-        self.play_btn.pack(side="left", padx=4)
-        self.small_btn = mkbtn(bar, "Small", self.toggle_small, padx=10)
-        self.small_btn.pack(side="left", padx=4)
-        self.hint = mklabel(pad, "", dim=True, font=FONT_S, wraplength=340, justify="left")
-        self.hint.pack(anchor="w", pady=(8, 0))
-        self.body = tk.Frame(pad, bg=BG2)
-        self.body.pack(fill="x")
-
-        self.section("Playback")
-        self.field("Playback speed (x)", self.speed, "1 = real speed, 2 = twice as fast, 0.5 = half speed.",
-                   "1 = real speed, 2 = twice as fast, 0.5 = half speed.")
-        mklabel(self.body, "Play (times)").pack(anchor="w", pady=(6, 0))
-        r = tk.Frame(self.body, bg=BG2)
-        r.pack(anchor="w", pady=(2, 0))
-        mkentry(r, self.times, 8).pack(side="left")
-        InfoIcon(r, "How many times the recording is played.").pack(side="left", padx=6)
-        mkcheck(r, "Repeat until stopped", self.forever, self.save_cfg).pack(side="left", padx=6)
-        mklabel(self.body, "How many times the recording is played.", dim=True, font=FONT_S).pack(anchor="w")
-        self.field("Pause between (ms)", self.pause, "Wait between two repeats (milliseconds).",
-                   "Wait between two repeats (milliseconds).", pady=6)
-
-        self.section("Recording")
-        self.check("Record mouse movement", self.moves, "Off = only clicks, scrolling and keys are recorded.")
-        self.check("High-resolution mouse movement", self.hires, "Records every single mouse movement (smoother, bigger files).")
-
-        self.section("Hotkeys (work in other windows)")
-        mklabel(self.body, "Record hotkey").pack(anchor="w")
-        mkcombo(self.body, self.rec_key, MACRO_HOTKEYS, 20, self.rebind).pack(anchor="w", pady=(2, 6))
-        mklabel(self.body, "Play hotkey").pack(anchor="w")
-        mkcombo(self.body, self.play_key, MACRO_HOTKEYS, 20, self.rebind).pack(anchor="w", pady=(2, 6))
-        self.check("Stay on top", self.top, "Keeps this small window above other windows.", self.on_top)
-        self.check("Hide this window while recording or playing", self.hide,
-                   "Out of the way while it runs - stop with the hotkey.")
-
-        self.section("Anti-AFK (Roblox clients)")
-        mkcheck(self.body, "Anti-AFK: send input to every Roblox window", self.app.afk_var,
-                self.app.on_afk_change).pack(anchor="w")
-        r2 = tk.Frame(self.body, bg=BG2)
-        r2.pack(anchor="w", pady=(4, 0))
-        mklabel(r2, "Every (minutes)").pack(side="left")
-        mkentry(r2, self.app.afk_min_var, 6).pack(side="left", padx=8)
-
-    def section(self, title):
-        tk.Frame(self.body, bg=BORDER, height=1).pack(fill="x", pady=(12, 0))
-        mklabel(self.body, title, font=FONT_B, fg=ACCENT_TXT).pack(anchor="w", pady=(6, 4))
-
-    def field(self, label, var, tip, hint=None, pady=0):
-        mklabel(self.body, label).pack(anchor="w", pady=(pady, 0))
-        r = tk.Frame(self.body, bg=BG2)
-        r.pack(anchor="w", pady=(2, 0))
-        mkentry(r, var, 8).pack(side="left")
-        InfoIcon(r, tip).pack(side="left", padx=6)
-        if hint:
-            mklabel(self.body, hint, dim=True, font=FONT_S).pack(anchor="w")
-
-    def check(self, text, var, tip, cmd=None):
-        r = tk.Frame(self.body, bg=BG2)
-        r.pack(anchor="w", pady=1)
-        mkcheck(r, text, var, cmd or self.save_cfg).pack(side="left")
-        InfoIcon(r, tip).pack(side="left", padx=6)
-
-    def save_cfg(self):
-        self.app.settings["macro"] = {
-            "speed": self.speed.get(), "times": self.times.get(), "forever": bool(self.forever.get()),
-            "pause": self.pause.get(), "moves": bool(self.moves.get()), "hires": bool(self.hires.get()),
-            "rec_key": self.rec_key.get(), "play_key": self.play_key.get(), "top": bool(self.top.get()),
-            "hide": bool(self.hide.get()),
-        }
-        save_settings(self.app.settings)
-
-    def on_top(self):
-        self.win.attributes("-topmost", bool(self.top.get()))
-        self.save_cfg()
-
-    def rebind(self):
-        if self.hk:
-            self.hk.stop()
-            self.hk.join(1.5)
-        rm, rv = parse_hotkey(self.rec_key.get())
-        pm, pv = parse_hotkey(self.play_key.get())
-        self.hk = HotkeyThread({
-            1: (rm, rv, lambda: self.app.q.put(self.toggle_record), "Record: " + self.rec_key.get()),
-            2: (pm, pv, lambda: self.app.q.put(self.toggle_play), "Play: " + self.play_key.get()),
-        }, self.app.log)
-        self.hk.start()
-        self.hint.config(text="Press Record or %s to start recording, or open a saved macro." % self.rec_key.get())
-        self.save_cfg()
-
-    def set_status(self, text):
-        self.win.title("Macro recorder - " + text)
-
-    def refresh_buttons(self):
-        self.rec_btn.text = "Stop" if self.engine.recording else "Record"
-        self.rec_btn.draw()
-        self.play_btn.text = "Stop" if self.engine.playing else "Play"
-        self.play_btn.draw()
-
-    def hotkey_vks(self):
-        return [parse_hotkey(self.rec_key.get())[1], parse_hotkey(self.play_key.get())[1]]
-
-    def toggle_record(self, from_button=False):
-        if not self.alive or self.engine.playing:
-            return
-        if self.engine.recording:
-            self.engine.stop_record(self.hotkey_vks(), from_button)
-            self.win.deiconify()
-            self.set_status("Ready (%d events)" % len(self.engine.events))
-            self.refresh_buttons()
-            return
-        if not self.engine.start_record(bool(self.moves.get()), bool(self.hires.get())):
-            self.set_status("Could not start recording")
-            return
-        self.set_status("Recording...")
-        self.refresh_buttons()
-        if self.hide.get():
-            self.win.withdraw()
-
-    def toggle_play(self):
-        if not self.alive or self.engine.recording:
-            return
-        if self.engine.playing:
-            self.engine.stop_evt.set()
-            return
-        if not self.engine.events:
-            self.set_status("Nothing recorded yet")
-            return
-        try:
-            speed = max(0.05, min(100.0, float(self.speed.get().replace(",", "."))))
-        except ValueError:
-            speed = 1.0
-        times = _int(self.times.get(), 1, 1, 1000000)
-        pause = _int(self.pause.get(), 0, 0, 3600000)
-        if self.engine.play(speed, times, bool(self.forever.get()), pause, lambda: self.app.q.put(self.on_play_done)):
-            self.set_status("Playing...")
-            self.refresh_buttons()
-            if self.hide.get():
-                self.win.withdraw()
-
-    def on_play_done(self):
-        if not self.alive:
-            return
-        self.win.deiconify()
-        self.set_status("Ready (%d events)" % len(self.engine.events))
-        self.refresh_buttons()
-
-    def toggle_small(self):
-        self.small = not self.small
-        if self.small:
-            self.body.pack_forget()
-            self.hint.pack_forget()
-        else:
-            self.hint.pack(anchor="w", pady=(8, 0))
-            self.body.pack(fill="x")
-        self.small_btn.text = "Full" if self.small else "Small"
-        self.small_btn.draw()
-        self.win.geometry("")
-
-    def open_file(self):
-        if self.engine.recording or self.engine.playing:
-            return
-        os.makedirs(MACRO_DIR, exist_ok=True)
-        path = filedialog.askopenfilename(parent=self.win, initialdir=MACRO_DIR, title="Open macro",
-                                          filetypes=[("Macro", "*.json"), ("All files", "*.*")])
-        if not path:
-            return
-        try:
-            self.engine.events = load_macro_file(path)
-        except (OSError, ValueError) as e:
-            messagebox.showerror("Macro recorder", "Cannot open macro: %s" % e, parent=self.win)
-            return
-        self.set_status("Ready (%d events)" % len(self.engine.events))
-
-    def save_file(self):
-        if not self.engine.events:
-            messagebox.showinfo("Macro recorder", "Nothing to save yet. Record something first.", parent=self.win)
-            return
-        os.makedirs(MACRO_DIR, exist_ok=True)
-        path = filedialog.asksaveasfilename(parent=self.win, initialdir=MACRO_DIR, title="Save macro",
-                                            defaultextension=".json", filetypes=[("Macro", "*.json")])
-        if not path:
-            return
-        try:
-            with open(path, "w", encoding="utf-8") as f:
-                json.dump({"version": 1, "events": self.engine.events}, f)
-        except OSError as e:
-            messagebox.showerror("Macro recorder", "Cannot save macro: %s" % e, parent=self.win)
-
-    def close(self):
-        if not self.alive:
-            return
-        self.alive = False
-        self.engine.stop_evt.set()
-        if self.engine.recording:
-            self.engine.stop_record([])
-        if self.hk:
-            self.hk.stop()
-        if self.app.macro_win is self:
-            self.app.macro_win = None
-        try:
-            if self.win.winfo_exists():
-                self.win.destroy()
-        except tk.TclError:
-            pass
-
-
 # ---------------------------------------------------------------- discord webhook + remote control
 WEBHOOK_DEFAULTS = {
     "enabled": False, "url_enc": "", "username": "Account Manager", "mention": "",
@@ -4411,15 +2618,29 @@ WEBHOOK_DEFAULTS = {
     "cmd_on": False, "token_enc": "", "channel": "", "allowed": "", "prefix": "!", "poll": 3,
     "cmd_status": True, "cmd_shot": True, "cmd_launch": False, "cmd_stop": False,
 }
+
+
 WH_INTS = {"rep_min": (1, 1440), "shot_max": (1, 10), "poll": (2, 60)}
+
+
 WEBHOOK_RE = re.compile(r"^https://(?:(?:ptb|canary)\.)?discord(?:app)?\.com/api/webhooks/\d+/[\w-]+/?(?:\?.*)?$")
+
+
 DISCORD_API = "https://discord.com/api/v10"
+
+
 BOT_UA = "DiscordBot (https://example.invalid, 1.0)"
+
+
 KIND_ORDER = ("stop", "startup", "launch", "relaunch", "signout", "error")
+
+
 KIND_STYLE = {
     "launch": ("\U0001F7E2", 0x45D98A), "stop": ("\u26AB", 0x8B90A4), "relaunch": ("\U0001F7E0", 0xF0B84A),
     "error": ("\U0001F534", 0xFF6B6B), "signout": ("\U0001F534", 0xFF6B6B), "startup": ("\U0001F680", 0x7C6AF7),
 }
+
+
 WH_HELP = (
     "Commands (type them in the channel):\n"
     "`{p}status` - who is running, in which game, for how long\n"
@@ -4852,2503 +3073,1448 @@ class DiscordHub:
         return "bot '%s' can read the channel. Try %shelp there." % (bot, c.get("prefix") or "!")
 
 
-# ---------------------------------------------------------------- app
-class App:
-    TABS = (
-        ("home", "Home"), ("launch", "Launch"), ("layout", "Layout"),
-        ("monitor", "Monitor"), ("presets", "Presets"), ("perf", "Performance"), ("webhook", "Webhook"), ("settings", "Settings"),
-        ("help", "Help"), ("macro", "Macro"),
-    )
+def relaunch_as_admin():
+    # True when an elevated copy was started (the caller then exits); False when refused or not possible
+    try:
+        sh = ctypes.windll.shell32
+        sh.ShellExecuteW.restype = ctypes.c_void_p
+        params = "" if getattr(sys, "frozen", False) else '"%s"' % os.path.abspath(__file__)
+        r = sh.ShellExecuteW(None, "runas", sys.executable, params, BASE_DIR, 1)
+        return (r or 0) > 32
+    except Exception:
+        return False
 
-    def __init__(self, root, quit_evt):
-        self.root = root
-        self.quit_evt = quit_evt
-        self.q = queue.Queue()
-        self.login_proc = None
-        self.stopping = False
-        self.launching = False
-        self.launch_gen = 0
-        self.pre_av_cache, self.pre_img_cache = {}, {}
-        self.settings = load_settings()
-        self.hub = DiscordHub(self)
-        self.accounts = load_accounts()
-        for a in self.accounts:
-            a.setdefault("profile", "https://www.roblox.com/users/%s/profile" % a["id"])
-            a.setdefault("password", "")
-            a.setdefault("note", "")
-            a.setdefault("group", "")
-            a.setdefault("display", a["name"])
-            a.setdefault("last_used", None)
-        self.multi = Multi()
-        self.multi.start()
-        self.procs = {}
-        self.started = {}
-        self.stats = {}
-        self.mon_hist = {}
-        self.mon_photo = {}
-        self.mon_frame, self.mon_frame_ver = {}, {}
-        self.mon_hwnd = {}
-        self.mon_start = {}
-        self.mon_cards = {}
-        self.mon_last_layout = None
-        self.scroll_areas = []
-        self.cleaning = False
-        self.helper = None
-        self.helper_denied = False
-        self.last_clean = None
-        self.mem_cfg = {}
-        self._gfx_job = None
-        self.opts = dict(OPT_DEFAULTS, **(self.settings.get("opts") or {}))
-        self.wanted = {}
-        self.relaunch_count = {}
-        self.notgame = {}
-        self.avatars = {}
-        self.avatar_tried = set()
-        self.presence = {}
-        self.own_pres = {}          # uid -> presence type asked with the account's OWN cookie (running clients only)
-        self.ingame_since = {}      # uid -> (pid, time) since this client is in a game
-        self.stats_db = load_sessions()     # play history for the Home charts
-        self.sess_open, self.sess_pid = {}, {}
-        self.stats_dirty, self.stats_saved = False, time.time()
-        self.home_force, self.home_last, self.home_cols = True, 0.0, 0
-        self.home_range = str(self.settings.get("home_range", "7"))
-        self.avatar_pil = {}        # uid -> original avatar image (for the layout preview, scaled to the cell)
-        self.lay_av_cache = {}
-        self.lay_pos, self.lay_tgt, self.lay_num = {}, {}, {}
-        self.lay_acts, self.lay_slots, self.lay_geo, self.lay_anim_job, self.lay_drag = [], [], (0, 0, 0, 0), None, None
-        self.invalid = set()
-        self.sel = set()
-        self.anchor = None
-        self.visible_ids = []
-        self.rows = {}
-        self.current_tab = "launch"
-        self.afk_enabled = bool(self.settings.get("antiafk"))
-        self.afk_minutes = float(self.settings.get("afk_minutes", 10))
-        self.afk_last = time.time()
-        self.macro_win = None
-        self.throttle = Throttle()
-        self.thr_lock = threading.Lock()
 
-        self.lay_wins, self.lay_excl, self.lay_orig = [], set(), {}
-        self.lay_lock = threading.RLock()
-        self.lay_mons, self.lay_min, self.lay_hk, self.lay_orph = [], None, None, 0
-        self.lay_kh, self.lay_big = None, {}
-        self.lay_home = {}          # hwnd -> layout rect of a window this app minimized (its cell stays reserved)
-        root.title("%s %s" % (APP_TITLE, APP_VERSION))
-        self.version = APP_VERSION
-        self.upd_result, self.upd_info, self.upd_busy, self.upd_restart = None, None, False, False
-        self.my_hash, self.upd_told = None, None
-        self.banner_closed = False    # the X hides the bar until the app is started again
-        root.geometry("1240x780")
-        root.minsize(720, 700)
-        self.blank = tk.PhotoImage(width=40, height=40)
-        self.init_vars()
-        self.apply_theme()
-        self.build_ui()
-        self.set_app_icon()
-        root.after(300, self.set_app_icon)
-        root.after(30, lambda: dark_titlebar(root))
-        root.after(400, lambda: dark_titlebar(root))
-        root.bind_all("<Map>", lambda e: dark_titlebar(e.widget) if isinstance(e.widget, (tk.Tk, tk.Toplevel)) else None,
-                      "+")
-        root.protocol("WM_DELETE_WINDOW", self.on_window_close)
-        self.setup_tray()
-        root.bind_all("<MouseWheel>", self.on_wheel)
-        root.bind_class("TCombobox", "<MouseWheel>", lambda e: (self.on_wheel(e), "break")[1])
+def spawn_multi_holder():
+    # hidden background copy of this script that keeps the Roblox singleton objects alive after the app is closed
+    exe = sys.executable
+    if getattr(sys, "frozen", False):
+        cmd = [exe, "--holder"]
+    else:
+        w = os.path.join(os.path.dirname(exe), "pythonw.exe")
+        if os.path.isfile(w):
+            exe = w
+        cmd = [exe, os.path.abspath(__file__), "--holder"]
+    subprocess.Popen(cmd, creationflags=0x00000008 | 0x00000200, stdin=subprocess.DEVNULL,
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True)
 
-        self.show_tab("launch")
-        self.refresh_list()
-        self.update_multi_label()
-        self.log("Account Manager started. %d account(s) loaded." % len(self.accounts))
-        self.pump()
-        self.hub.start()
-        self.lay_hotkeys_apply()
-        root.after(3000, self.run_startup_preset)
-        remove_old_exes()
-        root.after(10000, remove_old_exes)    # the previous process may still have been closing
-        if getattr(sys, "frozen", False):
-            root.after(1500, lambda: self.check_updates(startup=True))
-            root.after(UPDATE_CHECK_EVERY * 1000, self.update_tick)
-        if self.opts.get("check_logins"):
-            threading.Thread(target=self.startup_check, daemon=True).start()
-        for target in (self.live_loop, self.stats_loop, self.afk_loop, self.mem_loop, self.watch_loop, self.lay_loop, self.throttle_loop,
-                       self.lay_watch_loop, self.lay_guard_loop, self.lay_hide_loop, self.multi_watch_loop):
-            threading.Thread(target=target, daemon=True).start()
 
-    def init_vars(self):
-        s = self.settings
-        ld = s.get("launch") or {}
-        mode = ld.get("mode", "game")
-        self.mode = tk.StringVar(value=mode if mode in ("game", "server", "private", "player") else "game")
-        self.place = tk.StringVar(value=str(ld.get("place", "")))
-        self.job = tk.StringVar(value=str(ld.get("job", "")))
-        self.private = tk.StringVar(value=str(ld.get("private", "")))
-        self.player = tk.StringVar(value=str(ld.get("player", "")))
-        for _v in (self.mode, self.place, self.job, self.private, self.player):
-            _v.trace_add("write", self.save_launch_fields)
-        self.search = tk.StringVar()
-        self.group = tk.StringVar(value="All groups")
-        self.delay = tk.StringVar(value=str(s.get("delay", 8)))
-        self.delay.trace_add("write", self.on_delay_change)
-        self.columns = tk.StringVar(value=str(s.get("columns", 3)))
-        self.preset_name = tk.StringVar()
-        self.priority = tk.StringVar(value=s.get("priority", "Normal"))
-        self.auto_prio = tk.BooleanVar(value=bool(s.get("auto_priority")))
-        self.afk_var = tk.BooleanVar(value=self.afk_enabled)
-        self.afk_min_var = tk.StringVar(value=str(self.afk_minutes))
-        self.afk_min_var.trace_add("write", lambda *_a: self.on_afk_change())
-        self.hex_var = tk.StringVar(value=s.get("accent", ACCENTS[0]))
-
-    def save_launch_fields(self, *_a):
-        if getattr(self, "_launch_save", None):
-            self.root.after_cancel(self._launch_save)
-        self._launch_save = self.root.after(500, self._write_launch_fields)
-
-    def _write_launch_fields(self):
-        self._launch_save = None
-        self.settings["launch"] = {
-            "mode": self.mode.get(), "place": self.place.get(), "job": self.job.get(),
-            "private": self.private.get(), "player": self.player.get(),
-        }
-        save_settings(self.settings)
-
-    # ---------- theme ----------
-    def apply_theme(self):
-        if not self.settings.get("ui_v3"):
-            self.settings["ui_v3"] = True
-            self.settings["accent"] = ACCENTS[0]
-            save_settings(self.settings)
-        apply_palette(self.settings.get("accent", ACCENTS[0]))
-        setup_style(self.root)
-
-    def recolor_live(self):
-        # color wheel being dragged: the cheap path
-        if getattr(self, "_live", None) is None:
-            self._live = LiveRecolor(self.root, accent_colors())    # built while the palette is still the old one
-        apply_palette(self.settings.get("accent", ACCENTS[0]))
-        self._live.apply(accent_colors())
-        self.mark_swatch()
-
-    def prep_live(self):
-        if getattr(self, "_live", None) is None:
-            self._live = LiveRecolor(self.root, accent_colors())
-
-    def recolor_ui(self, live=False):
-        lv = getattr(self, "_live", None)
-        if lv is not None:
-            lv.apply(accent_colors(), full=True)    # what was off screen catches up with the last preview
-        self._live = None    # the next drag starts from what is on screen
-        old = accent_colors()
-        self.apply_theme()
-        table = {a.lower(): b for a, b in reversed(list(zip(old, accent_colors())))}
-        recolor_widgets(self.root, table, live)
-        self.mark_swatch()
-        if not live:
-            self.relayout()    # the panels and the outline of the update bar (the walk above already did the colors)
-
-    def preview_accent(self, color):
-        # shows a color in the whole app without saving it
-        self.settings["accent"] = color
-        self.recolor_live()
-
-    def mark_swatch(self):
-        cur = self.settings.get("accent", ACCENTS[0]).lower()
-        for col, cv in self.swatches:
-            cv.itemconfigure("dot", fill=col, outline="#ffffff" if col.lower() == cur else col)
-
-    def set_accent(self, color):
-        if not re.fullmatch(r"#[0-9a-fA-F]{6}", color or ""):
-            self.log("Color must look like #7c6af7")
-            return
-        self.settings["accent"] = color.lower()
-        self.hex_var.set(color.lower())
-        save_settings(self.settings)
-        self.recolor_ui()
-
-    def pick_color(self):
-        if Image is None or ImageTk is None:
-            col = colorchooser.askcolor(self.settings.get("accent", ACCENTS[0]), parent=self.root)[1]
-            if col:
-                self.set_accent(col)
-            return
-        start = self.settings.get("accent", ACCENTS[0])
-        h, s, v = colorsys.rgb_to_hsv(*(c / 255.0 for c in _rgb(start)))
-        size, pad = 220, 8
-        s = max(s, 0.15)
-        hs = [h, s]
-        pending = [None]    # the planned repaint of the app
-        cost = [0.0]        # how long the last repaint took, ms
-        win = tk.Toplevel(self.root, bg=BG2)
-        win.title("Pick a color")
-        win.resizable(False, False)
-        win.transient(self.root)
-        win.geometry("+%d+%d" % (self.root.winfo_rootx() + 220, self.root.winfo_rooty() + 120))
-        cv = tk.Canvas(win, width=size + 2 * pad, height=size + 2 * pad, bg=BG2, highlightthickness=0, cursor="crosshair")
-        cv.pack(padx=14, pady=(10, 4))
-        cv.wheel = ImageTk.PhotoImage(color_wheel(size, BG2))
-        cv.create_image(pad, pad, image=cv.wheel, anchor="nw")
-        bright = tk.IntVar(value=int(round(v * 100)))
-        mklabel(win, "Brightness", dim=True, font=FONT_S).pack()
-        RSlider(win, bright, 30, 100, lambda: None).pack()
-        preview = tk.Label(win, font=FONT_B, width=18, pady=6)
-        preview.pack(pady=8)
-
-        def current():
-            rgb = colorsys.hsv_to_rgb(hs[0], hs[1], bright.get() / 100.0)
-            return "#%02x%02x%02x" % tuple(int(round(c * 255)) for c in rgb)
-
-        cv.ring = ImageTk.PhotoImage(ring_image())
-        mark = cv.create_image(0, 0, image=cv.ring)    # one item that is only moved
-
-        def live():
-            pending[0] = None
-            t0 = time.perf_counter()
-            self.preview_accent(current())
-            cost[0] = (time.perf_counter() - t0) * 1000.0
-
-        def show(*_a):
-            col = current()
-            preview.config(text=col, bg=col, fg="#000000" if bright.get() > 60 and hs[1] < 0.6 else "#ffffff")
-            angle, d = hs[0] * 2 * math.pi, hs[1] * size / 2.0
-            cv.coords(mark, pad + size / 2.0 + d * math.cos(angle), pad + size / 2.0 - d * math.sin(angle))
-            if pending[0] is None:    # one repaint at a time, always with the newest color; the window keeps breathing
-                pending[0] = self.root.after(max(15, int(cost[0])), live)
-
-        def stop_live():
-            if pending[0] is not None:
-                self.root.after_cancel(pending[0])
-                pending[0] = None
-
-        def move(e):
-            dx, dy = e.x - pad - size / 2.0, pad + size / 2.0 - e.y
-            hs[0] = (math.atan2(dy, dx) / (2 * math.pi)) % 1.0
-            hs[1] = max(0.15, min(1.0, math.hypot(dx, dy) / (size / 2.0)))    # not pure gray or white
-            show()
-
-        def apply():
-            col = current()
-            stop_live()
-            win.destroy()
-            self.set_accent(col)
-
-        def cancel():
-            stop_live()
-            win.destroy()
-            self.set_accent(start)    # back to the color from before
-
-        win.protocol("WM_DELETE_WINDOW", cancel)
-
-        cv.bind("<Button-1>", move)
-        cv.bind("<B1-Motion>", move)
-        bright.trace_add("write", show)
-        row = tk.Frame(win, bg=BG2)
-        row.pack(pady=(0, 12))
-        mkbtn(row, "Apply", apply, "accent").pack(side="left")
-        mkbtn(row, "Cancel", cancel).pack(side="left", padx=8)
-        show()
-        win.grab_set()
-        self.root.after(30, self.prep_live)    # remember the accent colors before the first drag
-
-    def reset_look(self):
-        self.settings["accent"] = ACCENTS[0]
-        save_settings(self.settings)
-        self.hex_var.set(ACCENTS[0])
-        self.recolor_ui()
-
-    # ---------- skeleton ----------
-    def build_ui(self):
-        self.bgc = tk.Canvas(self.root, bg=BG, highlightthickness=0, bd=0)
-        self.bgc.pack(fill="both", expand=True)
-        self.frames = {}
-        self.wins = {}
-        for key in ("top", "left", "right"):
-            fr = tk.Frame(self.bgc, bg=BG2)
-            self.frames[key] = fr
-            self.wins[key] = self.bgc.create_window(0, 0, window=fr, anchor="nw")
-        self.build_banner()
-        self.build_top_bar(self.frames["top"])
-        self.build_left(self.frames["left"])
-        self.build_right(self.frames["right"])
-        self.bgc.bind("<Configure>", lambda _e: self.relayout())
-        self.root.after(40, self.relayout)
-
-    TOP_HINT = "Launch Roblox only from this app."
-    # (rows, show sub-labels, show hint, badge label variant) - the first one that fits is used
-    TOP_SPECS = (
-        dict(rows=1, sub=True, hint=True, badge=0),
-        dict(rows=1, sub=False, hint=False, badge=0),
-        dict(rows=1, sub=False, hint=False, badge=1),
-        dict(rows=2, sub=False, hint=True, badge=0),
-    )
-
-    def relayout(self):
-        c = self.bgc
-        W, H = c.winfo_width(), c.winfo_height()
-        if W < 100 or H < 100:
-            return
-        m, gap = 12, 10
-        top_h = self.apply_top_layout(W - 2 * m - 28)
-        ty = m
-        c.delete("banner")
-        if getattr(self, "banner_on", False):
-            round_rect(c, m, m, W - m, m + 48, 14, fill=BG2, outline=ACCENT, tags=("panel", "banner"))
-            c.coords(self.wins["banner"], m + 14, m + 7)
-            c.itemconfigure(self.wins["banner"], width=max(10, W - 2 * m - 28), height=34, state="normal")
-            ty += 48 + gap
-        else:
-            c.itemconfigure(self.wins["banner"], state="hidden")
-        y0 = ty + top_h + gap
-        if W < 1000:
-            # narrow window: the account list goes above the tabs instead of beside them
-            free = H - y0 - m - gap
-            lh = int(max(190, min(free * 0.38, free - 260)))
-            rects = {
-                "top": (m, ty, W - m, ty + top_h),
-                "left": (m, y0, W - m, y0 + lh),
-                "right": (m, y0 + lh + gap, W - m, H - m),
-            }
-        else:
-            lw = int(max(340, min(440, W * 0.33)))
-            rects = {
-                "top": (m, ty, W - m, ty + top_h),
-                "left": (m, y0, m + lw, H - m),
-                "right": (m + lw + gap, y0, W - m, H - m),
-            }
-        c.delete("panel&&!banner")
-        for key, (x1, y1, x2, y2) in rects.items():
-            round_rect(c, x1, y1 + 2, x2, y2 + 2, 16, fill=mix(BG, "#000000", 0.5), outline="", tags="panel")
-            round_rect(c, x1, y1, x2, y2, 16, fill=BG2, outline=BORDER, tags="panel")
-            c.coords(self.wins[key], x1 + 14, y1 + 12)
-            c.itemconfigure(self.wins[key], width=max(10, x2 - x1 - 28), height=max(10, y2 - y1 - 24))
-        c.tag_lower("panel")
-        rb = rects["right"]
-        if hasattr(self, "log_box"):
-            self.log_box.configure(height=int(max(56, min(150, (rb[3] - rb[1]) * 0.22))))
-
-    def top_need(self, spec):
-        fs, fb, fn = self.f_s, self.f_big, self.f_name
-        brand = 44 + 10 + max(fn.measure("Account Manager"), fs.measure("by fi6ka")) + 8
-        card = 16 + 34 + 10 + 6 + max(fs.measure("Roblox memory"), fb.measure("99999 MB")
-                                      + ((8 + fs.measure("avg 99999 MB")) if spec["sub"] else 0))
-        right = self.multi_label.static_widths()[spec["badge"]]
-        if spec["hint"]:
-            right = max(right, fs.measure(self.TOP_HINT))
-        return brand, card, right
-
-    def apply_top_layout(self, avail):
-        chosen = self.TOP_SPECS[-1]
-        for spec in self.TOP_SPECS[:-1]:
-            brand, card, right = self.top_need(spec)
-            if brand + right + 3 * card + 60 <= avail:
-                chosen = spec
+def multi_holder():
+    quit_evt = K32.CreateEventW(None, True, False, "RobloxMultiManagerQuit")
+    lock = K32.CreateMutexW(None, False, "RobloxMultiManagerLock")
+    if K32.WaitForSingleObject(lock, 20000) not in (0, 0x80):   # wait until the closing app has exited
+        return
+    m = Multi()
+    m.mutex = K32.CreateMutexW(None, True, "ROBLOX_singletonMutex")
+    m.event = K32.CreateEventW(None, True, False, "ROBLOX_singletonEvent")
+    m.lock_cookies()
+    idle_since = None
+    try:
+        # a new app instance sets the quit event; no clients for 2 minutes also ends the holder
+        while K32.WaitForSingleObject(quit_evt, 1000) != 0:
+            if list_roblox_pids():
+                idle_since = None
+            elif idle_since is None:
+                idle_since = time.time()
+            elif time.time() - idle_since > 120:
                 break
-        spec = dict(chosen)
-        if spec["rows"] == 2:
-            share = (avail - 24) / 3.0
-            spec["sub"] = share >= self.top_need(dict(spec, sub=True))[1]
-            brand, _card, right = self.top_need(spec)
-            half = (avail - 20) / 2.0
-            spec["badge"] = 0 if (brand <= half and right <= half) else 1
-        key = (spec["rows"], spec["sub"], spec["hint"], spec["badge"])
-        if key != self._top_key:
-            self._top_key = key
-            self.place_top(spec)
-        return 82 if spec["rows"] == 1 else 142
+    finally:
+        m.stop()
 
-    def place_top(self, spec):
-        bar = self.frames["top"]
-        parts = [self.top_brand] + self.stat_frames + [self.top_right]
-        for w in parts:
-            w.grid_forget()
-        for i in range(6):
-            bar.columnconfigure(i, weight=0, minsize=0, uniform="")
-        if spec["rows"] == 1:
-            for i in (1, 2, 3):
-                bar.columnconfigure(i, weight=1, uniform="stat")
-            bar.rowconfigure(0, weight=1)
-            bar.rowconfigure(1, weight=0)
-            self.top_brand.grid(row=0, column=0, sticky="w", padx=(6, 10))
-            for i, f in enumerate(self.stat_frames):
-                f.grid(row=0, column=i + 1, sticky="ew", padx=4)
-            self.top_right.grid(row=0, column=4, sticky="e", padx=(10, 8))
-        else:
-            for i in range(6):
-                bar.columnconfigure(i, weight=1, uniform="stat2")
-            bar.rowconfigure(0, weight=0)
-            bar.rowconfigure(1, weight=0)
-            self.top_brand.grid(row=0, column=0, columnspan=3, sticky="w", padx=(6, 10), pady=(0, 8))
-            self.top_right.grid(row=0, column=3, columnspan=3, sticky="e", padx=(10, 8), pady=(0, 8))
-            for i, f in enumerate(self.stat_frames):
-                f.grid(row=1, column=2 * i, columnspan=2, sticky="ew", padx=4)
-        for sub, opts in self.stat_subs:
-            if spec["sub"]:
-                sub.pack(**opts)
-            else:
-                sub.pack_forget()
-        if spec["hint"]:
-            self.top_hint.pack(anchor="e", pady=(3, 0))
-        else:
-            self.top_hint.pack_forget()
-        self.multi_label.set_variant(spec["badge"])
 
-    # ---------- top bar ----------
-    def build_top_bar(self, bar):
-        self.stat_frames, self.stat_subs, self._top_key = [], [], None
-        self.f_s = tkfont.Font(font=FONT_S)
-        self.f_big = tkfont.Font(font=FONT_BIG)
-        self.f_name = tkfont.Font(font=("Segoe UI Semibold", 14))
-        left = tk.Frame(bar, bg=BG2)
-        self.top_brand = left
-        logo = tk.Canvas(left, width=44, height=44, bg=BG2, highlightthickness=0, bd=0)
-        logo.pack(side="left", padx=(0, 10))
-        round_rect(logo, 4, 4, 40, 40, 12, fill=GRAD_A, outline=mix(ACCENT, "#ffffff", 0.25))
-        logo.create_text(22, 22, text="A", fill="#ffffff", font=("Segoe UI", 14, "bold"))
-        names = tk.Frame(left, bg=BG2)
-        names.pack(side="left")
-        mklabel(names, "Account Manager", font=("Segoe UI Semibold", 14)).pack(anchor="w")
-        mklabel(names, "by fi6ka", font=FONT_S, fg=ACCENT_TXT).pack(anchor="w")
-        self.st_running = self.make_stat(bar, "Running", "run")
-        self.st_cpu = self.make_stat(bar, "Roblox CPU", "cpu")
-        self.st_mem = self.make_stat(bar, "Roblox memory", "mem")
-        right = tk.Frame(bar, bg=BG2)
-        self.top_right = right
-        self.multi_label = GlowBadge(right)
-        self.multi_label.pack(anchor="e")
-        self.top_hint = mklabel(right, self.TOP_HINT, dim=True, font=FONT_S)
-        self.top_hint.pack(anchor="e", pady=(3, 0))
-
-    def make_stat(self, parent, title, icon="run"):
-        f = RFrame(parent, fill=BG3, radius=14, inset=8, width=10, height=58)
-        self.stat_frames.append(f)
-        inn = f.inner
-        chip = tk.Canvas(inn, width=34, height=34, bg=BG3, highlightthickness=0, bd=0)
-        chip.pack(side="left")
-        round_rect(chip, 1, 1, 33, 33, 10, fill=mix(BG3, ACCENT, 0.14), outline=mix(BG3, ACCENT, 0.30))
-        draw_icon(chip, icon, ACCENT_TXT)
-        col = tk.Frame(inn, bg=BG3)
-        col.pack(side="left", padx=(10, 0), fill="y")
-        mklabel(col, title, dim=True, font=FONT_S).pack(anchor="w")
-        row = tk.Frame(col, bg=BG3)
-        row.pack(anchor="w")
-        val = mklabel(row, "-", font=FONT_BIG)
-        val.pack(side="left")
-        sub = mklabel(row, "", dim=True, font=FONT_S)
-        sub_opts = dict(side="left", padx=(8, 0), pady=(4, 0))
-        sub.pack(**sub_opts)
-        self.stat_subs.append((sub, sub_opts))
-        return val, sub
-
-    # ---------- left panel ----------
-    def build_left(self, left):
-        row1 = FlowFrame(left, hgap=2, bg=BG2)
-        row1.pack(fill="x", pady=(0, 6))
-        row1.add(mkbtn(row1, "Add", self.add_account, "accent", padx=12))
-        row1.add(mkbtn(row1, "Edit", self.edit_selected, padx=10))
-        row1.add(mkbtn(row1, "Remove", self.remove_selected, "danger", padx=10))
-        row1.add(mkbtn(row1, "Check", self.check_selected, padx=10))
-        self.more_btn = row1.add(mkbtn(row1, "More", self.show_more, padx=10))
-
-        row2 = FlowFrame(left, hgap=4, vgap=4, bg=BG2)
-        row2.pack(fill="x", pady=(0, 6))
-        row2.add(mklabel(row2, "Search", dim=True, font=FONT_S))
-        se = mkentry(row2, self.search, 8)
-        row2.add(se)
-        se.bind("<Return>", lambda _e: self.refresh_list(True))
-        row2.add(mklabel(row2, "Group", dim=True, font=FONT_S))
-        self.group_box = ttk.Combobox(row2, textvariable=self.group, state="readonly", width=9, values=["All groups"])
-        row2.add(self.group_box)
-        self.group_box.bind("<<ComboboxSelected>>", lambda _e: self.refresh_list(True))
-        row2.add(mkbtn(row2, "List", lambda: self.refresh_list(True), "accent", padx=14, pady=4))
-
-        bottom = FlowFrame(left, bg=BG2)
-        bottom.pack(side="bottom", fill="x", pady=(6, 0))
-        bottom.add(mkbtn(bottom, "Launch selected", self.launch_selected, "accent", padx=14))
-        bottom.add(mkbtn(bottom, "Launch all", self.launch_all, padx=12))
-        bottom.add(mkbtn(bottom, "Stop all", self.stop_all, "danger", padx=12))
-        bottom.add(mkbtn(bottom, "Up", lambda: self.move_selected(-1), padx=12))
-        bottom.add(mkbtn(bottom, "Down", lambda: self.move_selected(1), padx=12))
-
-        self.list_frame = tk.Frame(left, bg=BG2)
-        self.list_frame.pack(fill="both", expand=True)
-        self.canvas = tk.Canvas(self.list_frame, bg=BG2, highlightthickness=0, bd=0, yscrollincrement=36)
-        sb = ttk.Scrollbar(self.list_frame, orient="vertical", command=self.canvas.yview,
-                           style="Slim.Vertical.TScrollbar")
-        self.canvas.configure(yscrollcommand=sb.set)
-        self.list_sb = sb
-        sb.configure(style="Hide.Vertical.TScrollbar")
-        sb.pack(side="right", fill="y", padx=(4, 0))
-        self.canvas.pack(side="left", fill="both", expand=True)
-        self.list_inner = tk.Frame(self.canvas, bg=BG2)
-        self.list_win = self.canvas.create_window((0, 0), window=self.list_inner, anchor="nw")
-        self.list_inner.bind("<Configure>", lambda _e: self.fix_scroll())
-        self.canvas.bind("<Configure>", self.on_list_cfg)
-
-        self.build_account_menu()
-
-    def _mk_menu(self, parent):
-        return tk.Menu(parent, tearoff=0, bg=BG3, fg=FG, activebackground=ACCENT, activeforeground="#fff",
-                       bd=0, relief="flat")
-
-    def build_account_menu(self):
-        m = self.menu = self._mk_menu(self.root)
-        m.add_command(label="Launch selected", command=self.launch_selected)
-        m.add_separator()
-        cp = self._mk_menu(m)
-        for label, kind in (("Username", "name"), ("Password", "pass"), ("Username:password", "both"),
-                            ("Profile link", "profile")):
-            cp.add_command(label=label, command=lambda k=kind: self.copy_info(k))
-        m.add_cascade(label="Copy", menu=cp)
-        m.add_command(label="Show account details (age, Robux, Premium)", command=self.show_details)
-        m.add_command(label="Copy a fresh login ticket", command=self.copy_ticket)
-        m.add_command(label="Open profile in browser", command=self.open_profile)
-        m.add_command(label="Refresh cookie (rotates it, signs out other sessions)", command=self.refresh_cookie_selected)
-        m.add_separator()
-        sm = self._mk_menu(m)
-        for label, key in (("Name (A-Z)", "name"), ("Display name (A-Z)", "display"), ("Group", "group"),
-                           ("Last used (newest first)", "used"), ("Running first", "running")):
-            sm.add_command(label=label, command=lambda k=key: self.sort_accounts(k))
-        m.add_cascade(label="Sort accounts by", menu=sm)
-        self.menu_group = self._mk_menu(m)
-        m.add_cascade(label="Move to group", menu=self.menu_group)
-        m.add_command(label="Edit...", command=self.edit_selected)
-        m.add_command(label="Remove", command=self.remove_selected)
-        m.add_separator()
-        m.add_command(label="Re-login (update cookie, keep account)", command=self.relogin_selected)
-        m.add_command(label="Add by cookie...", command=self.add_by_cookie)
-        m.add_command(label="Refresh status", command=lambda: threading.Thread(
-            target=self.refresh_live_data, daemon=True).start())
-        m.add_command(label="Select all", command=self.select_all)
-        m.add_command(label="Stop selected", command=self.stop_selected)
-
-    def fill_group_menu(self):
-        gm = self.menu_group
-        gm.delete(0, "end")
-        gm.add_command(label="(no group)", command=lambda: self.set_group(""))
-        groups = sorted({a.get("group", "") for a in self.accounts if a.get("group")})
-        if groups:
-            gm.add_separator()
-        for g in groups:
-            gm.add_command(label=g, command=lambda x=g: self.set_group(x))
-        gm.add_separator()
-        gm.add_command(label="New group...", command=self.new_group)
-
-    def set_group(self, group):
-        accs = self.selected_accounts()
-        for a in accs:
-            a["group"] = group
-        save_accounts(self.accounts)
-        self.refresh_list()
-        self.log("Moved %d account(s) to %s." % (len(accs), "'%s'" % group if group else "no group"))
-
-    def new_group(self):
-        g = simpledialog.askstring("New group", "Group name:", parent=self.root)
-        if g and g.strip():
-            self.set_group(g.strip())
-
-    def sort_accounts(self, key):
-        run = set(self.alive_procs())
-        keys = {
-            "name": lambda a: a["name"].lower(),
-            "display": lambda a: (a.get("display") or a["name"]).lower(),
-            "group": lambda a: (not a.get("group"), (a.get("group") or "").lower(), a["name"].lower()),
-            "used": lambda a: -(a.get("last_used") or 0),
-            "running": lambda a: (a["id"] not in run, a["name"].lower()),
-        }
-        self.accounts.sort(key=keys[key])
-        save_accounts(self.accounts)
-        self.refresh_list()
-        self.log("Accounts sorted (%s). This is also the launch order." % key)
-
-    def _selected_with_cookie(self):
-        accs = self.selected_accounts()
-        if not accs:
-            self.log("Select an account first.")
-        return accs
-
-    def show_details(self):
-        accs = self._selected_with_cookie()
-        if not accs:
-            return
-        self.log("Loading details for %d account(s)..." % len(accs))
-
-        def work():
-            import datetime
-            out = []
-            for a in accs:
-                lines = ["%s (id %s)" % (a["name"], a["id"])]
-                try:
-                    s_ = make_session(load_cookie(a["id"]))
-                    r = s_.get("https://users.roblox.com/v1/users/%s" % a["id"], timeout=15)
-                    created = (r.json().get("created") or "")[:10]
-                    if created:
-                        d = datetime.datetime.strptime(created, "%Y-%m-%d").date()
-                        days = (datetime.date.today() - d).days
-                        lines.append("  Age: %d years, %d days (created %s)" % (days // 365, days % 365, created))
-                    else:
-                        lines.append("  Age: unknown")
-                except Exception as e:
-                    lines.append("  Age: failed (%s)" % e)
-                try:
-                    r = s_.get("https://economy.roblox.com/v1/user/currency", timeout=15)
-                    lines.append("  Robux: %s" % (r.json().get("robux") if r.status_code == 200 else "HTTP %d" % r.status_code))
-                except Exception as e:
-                    lines.append("  Robux: failed (%s)" % e)
-                try:
-                    r = s_.get("https://premiumfeatures.roblox.com/v1/users/%s/validate-membership" % a["id"], timeout=15)
-                    lines.append("  Premium: %s" % (("yes" if r.text.strip().lower() == "true" else "no")
-                                                      if r.status_code == 200 else "HTTP %d" % r.status_code))
-                except Exception as e:
-                    lines.append("  Premium: failed (%s)" % e)
-                out.append("\n".join(lines))
-            return "\n\n".join(out)
-
-        self.bg(work, lambda text: messagebox.showinfo("Account details", text))
-
-    def copy_ticket(self):
-        accs = self._selected_with_cookie()
-        if not accs:
-            return
-
-        def work():
-            res = []
-            for a in accs:
-                try:
-                    res.append(get_ticket(load_cookie(a["id"])))
-                except Exception as e:
-                    self.log("[%s] ticket failed: %s" % (a["name"], e))
-            return res
-
-        def done(tickets):
-            if tickets:
-                self.root.clipboard_clear()
-                self.root.clipboard_append("\n".join(tickets))
-                self.log("Copied %d fresh login ticket(s). Treat them like a password." % len(tickets))
-
-        self.bg(work, done)
-
-    def refresh_cookie_selected(self):
-        accs = self._selected_with_cookie()
-        if not accs:
-            return
-        if not messagebox.askyesno("Refresh cookie", "Rotate the cookie of %d account(s)?\nThis signs them out on "
-                                                     "all other devices and sessions." % len(accs)):
-            return
-
-        def work():
-            for a in accs:
-                try:
-                    save_cookie(a["id"], refresh_cookie(load_cookie(a["id"])))
-                    self.log("[%s] cookie refreshed" % a["name"])
-                except Exception as e:
-                    self.log("[%s] cookie refresh failed: %s" % (a["name"], e))
-
-        self.bg(work)
-
-    def on_list_cfg(self, e):
-        self.canvas.itemconfigure(self.list_win, width=e.width)
-        self.fix_scroll()
-
-    def fix_scroll(self):
-        # Scroll only when the list is really taller than the view; otherwise pin it to the top
-        ch = self.canvas.winfo_height()
-        ih = self.list_inner.winfo_reqheight()
-        self.canvas.configure(scrollregion=(0, 0, self.canvas.winfo_width(), max(ch, ih)))
-        if ih <= ch:
-            self.canvas.yview_moveto(0)
-            self.list_sb.configure(style="Hide.Vertical.TScrollbar")
-        else:
-            self.list_sb.configure(style="Slim.Vertical.TScrollbar")
-
-    def _wheel_try(self, cv, inn, dirn):
-        # scrolls cv one step; False when it cannot move that way (no overflow, or already at the edge)
-        try:
-            if inn.winfo_reqheight() <= cv.winfo_height():
-                return False
-            lo, hi = cv.yview()
-            if (dirn < 0 and lo <= 0.001) or (dirn > 0 and hi >= 0.999):
-                return False
-            cv.yview_scroll(dirn, "units")
-            return True
-        except tk.TclError:
-            return False
-
-    def on_wheel(self, e):
-        try:
-            w = self.root.winfo_containing(e.x_root, e.y_root)
-        except Exception:
-            return
-        dirn = -1 if e.delta > 0 else 1
-        pairs = {}
-        for cname, iname in (("pre_canvas", "pre_inner"), ("lay_canvas", "lay_inner"), ("mon_canvas", "mon_inner"),
-                             ("canvas", "list_inner")):
-            cv, inn = getattr(self, cname, None), getattr(self, iname, None)
-            if cv is not None and inn is not None:
-                pairs[str(cv)] = (cv, inn)
-        for cv, inn in self.scroll_areas:
-            pairs[str(cv)] = (cv, inn)
-        while w is not None:
-            p = pairs.get(str(w))
-            if p is not None and self._wheel_try(p[0], p[1], dirn):
-                return
-            if w is getattr(self, "list_frame", None):
-                self._wheel_try(self.canvas, self.list_inner, dirn)
-                return
-            w = getattr(w, "master", None)
-
-    def refresh_list(self, reset=False, pos=None):
-        if pos is None:
-            try:
-                pos = 0.0 if reset else self.canvas.yview()[0]
-            except tk.TclError:
-                pos = 0.0
-        for child in self.list_inner.winfo_children():
-            child.destroy()
-        self.drag_cleanup()
-        self.drag = None
-        self.rows = {}
-        groups = sorted({a.get("group", "") for a in self.accounts if a.get("group")})
-        self.group_box.configure(values=["All groups"] + groups)
-        if self.group.get() not in ["All groups"] + groups:
-            self.group.set("All groups")
-        text = self.search.get().strip().lower()
-        grp = self.group.get()
-        self.visible_ids = []
-        for a in self.accounts:
-            hay = " ".join((a["name"], a.get("display", ""), a.get("note", ""))).lower()
-            if text and text not in hay:
-                continue
-            if grp != "All groups" and a.get("group", "") != grp:
-                continue
-            self.visible_ids.append(a["id"])
-            card = RowCard(self.list_inner, a["id"], self.on_row_click, self.on_row_right,
-                           self.avatars.get(a["id"]) or self.blank, self.on_row_drag)
-            card.pack(fill="x", pady=2)
-            self.rows[a["id"]] = card
-            self.update_row(a["id"])
-        self.sel &= {a["id"] for a in self.accounts}
-        self.after_select()
-        self.update_totals()
-        self.list_inner.update_idletasks()
-        self.fix_scroll()
-        self.canvas.yview_moveto(pos)
-        self.root.after(50, lambda: self.restore_list_scroll(pos))
-
-    def restore_list_scroll(self, pos):
-        try:
-            self.fix_scroll()
-            self.canvas.yview_moveto(pos)
-        except tk.TclError:
-            pass
-
-    # ---------- drag and drop reordering ----------
-    def drag_cleanup(self):
-        g = getattr(self, "drag_ghost", None)
-        self.drag_ghost = None
-        if g is not None:
-            try:
-                g.destroy()
-            except tk.TclError:
-                pass
-
-    def on_row_drag(self, phase, e, uid):
-        if phase == "start":
-            self.drag = {"uid": uid, "y0": e.y_root, "on": False, "slot": None, "x": 0, "off": 0}
-            return
-        d = getattr(self, "drag", None)
-        card = self.rows.get(uid)
-        if not d or d["uid"] != uid or card is None or not card.winfo_exists():
-            return
-        if phase == "move":
-            if not d["on"]:
-                if abs(e.y_root - d["y0"]) < 8 or uid not in self.sel:
-                    return
-                d["on"] = True
-                d["slot"] = self.visible_ids.index(uid)
-                d["off"] = e.y_root - card.winfo_rooty()
-                d["x"] = card.winfo_rootx() - 6
-                key = "#010203"
-                g = tk.Toplevel(self.root, bg=key)
-                g.overrideredirect(True)
-                g.attributes("-topmost", True)
-                g.attributes("-transparentcolor", key)
-                g.attributes("-alpha", 0.82)
-                g.geometry("%dx%d+%d+%d" % (card.winfo_width() + 12, RowCard.H, d["x"], card.winfo_rooty()))
-                gc = RowCard(g, uid, lambda *_: None, lambda *_: None, card.avatar)
-                gc.pack(fill="both", expand=True)
-                gc.configure(cursor="fleur")
-                gc.update_state(title=card.title, sub=card.sub, st=card.st, st_color=card.st_color,
-                                stat=card.stat, sel=True, drag=True)
-                self.drag_ghost = g
-                card.update_state(dim=True)
-                self.root.after(30, self.drag_tick)
-            self.drag_step(e.y_root)
-        elif phase == "end":
-            self.drag = None
-            if not d["on"]:
-                return
-            self.drag_cleanup()
-            card.update_state(dim=False)
-            others = [rid for rid in self.visible_ids if rid != uid]
-            slot = d["slot"]
-            anchor = others[slot] if slot is not None and slot < len(others) else None
-            self.root.after(0, lambda: self.drop_rows(uid, anchor))
-
-    def drag_tick(self):
-        d = getattr(self, "drag", None)
-        if not d or not d["on"]:
-            return
-        self.drag_step(self.root.winfo_pointery())
-        self.root.after(30, self.drag_tick)
-
-    def drag_step(self, y_root):
-        d = getattr(self, "drag", None)
-        g = getattr(self, "drag_ghost", None)
-        card = self.rows.get(d["uid"]) if d else None
-        if not d or g is None or card is None or not card.winfo_exists():
-            return
-        g.geometry("+%d+%d" % (d["x"], y_root - d["off"]))
-        top = self.canvas.winfo_rooty()
-        if self.list_inner.winfo_reqheight() > self.canvas.winfo_height():
-            if y_root < top + 30:
-                self.canvas.yview_scroll(-1, "units")
-            elif y_root > top + self.canvas.winfo_height() - 30:
-                self.canvas.yview_scroll(1, "units")
-        others = [rid for rid in self.visible_ids if rid != d["uid"] and rid in self.rows]
-        slot = sum(1 for rid in others
-                   if self.rows[rid].winfo_rooty() + self.rows[rid].winfo_height() // 2 < y_root)
-        if slot == d["slot"]:
-            return
-        d["slot"] = slot
-        if slot < len(others):
-            card.pack_configure(before=self.rows[others[slot]])
-        elif others:
-            card.pack_configure(after=self.rows[others[-1]])
-        self.list_inner.update_idletasks()
-
-    def drop_rows(self, uid, anchor):
-        accs = self.accounts
-        ids = self.visible_ids
-        if uid in self.sel and len(self.sel) > 1:
-            moving = {i for i in ids if i in self.sel}
-        else:
-            moving = {uid}
-        if anchor in moving:
-            after = ids[ids.index(anchor) + 1:] if anchor in ids else []
-            anchor = next((i for i in after if i not in moving), None)
-        block = [a for a in accs if a["id"] in moving]
-        rest = [a for a in accs if a["id"] not in moving]
-        if anchor is not None:
-            pos = next(k for k, a in enumerate(rest) if a["id"] == anchor)
-        else:
-            last = next((i for i in reversed(ids) if i not in moving), None)
-            pos = next(k for k, a in enumerate(rest) if a["id"] == last) + 1 if last else len(rest)
-        new = rest[:pos] + block + rest[pos:]
-        if [a["id"] for a in new] != [a["id"] for a in accs]:
-            accs[:] = new
-            save_accounts(accs)
-        self.refresh_list()
-
-    def update_row(self, uid):
-        card = self.rows.get(uid)
-        a = self.find(uid)
-        if not card or not a:
-            return
-        proc = self.procs.get(uid)
-        running = proc is not None and proc.poll() is None
-        typ = self.own_pres.get(uid, self.presence.get(uid, 0)) if running else self.presence.get(uid, 0)
-        if running and typ == 0:
-            typ = 1
-        pres_label, pres_color = PRESENCE_LABELS.get(typ, ("Offline", FG_DIM))
-        show = self.opts.get("show_status", True)
-        if uid in self.invalid:
-            st, color = "Invalid cookie", RED
-        elif running:
-            st, color = ("Running - %s" % pres_label) if show else "Running", (GREEN if typ in (2, 3) else BLUE)
-        else:
-            st, color = (pres_label, pres_color) if show else ("", FG_DIM)
-        stat = ""
-        if running:
-            cpu, mem = self.stats.get(proc.pid, (None, 0))
-            stat = "%s | %d MB" % (("%.1f%%" % cpu) if cpu is not None else "-", mem)
-        card.update_state(
-            title=a.get("display") or a["name"],
-            sub="@%s   %s" % (a["name"], used_text(a.get("last_used"))),
-            st=st, st_color=color, stat=stat, sel=uid in self.sel,
-        )
-
-    def on_row_click(self, e, uid):
-        ctrl, shift = e.state & 0x4, e.state & 0x1
-        ids = self.visible_ids
-        if shift and self.anchor in ids and uid in ids:
-            a, b = sorted((ids.index(self.anchor), ids.index(uid)))
-            rng = set(ids[a:b + 1])
-            self.sel = (self.sel | rng) if ctrl else rng
-        elif ctrl:
-            self.sel ^= {uid}
-            self.anchor = uid
-        else:
-            self.sel = {uid}
-            self.anchor = uid
-        self.after_select()
-
-    def on_row_right(self, e, uid):
-        if uid not in self.sel:
-            self.sel = {uid}
-            self.anchor = uid
-            self.after_select()
-        self.fill_group_menu()
-        try:
-            self.menu.tk_popup(e.x_root, e.y_root)
-        finally:
-            self.menu.grab_release()
-
-    def after_select(self):
-        for uid in self.rows:
-            self.update_row(uid)
-        names = [a["name"] for a in self.selected_accounts()]
-        shown = ", ".join(names[:3]) + (" ..." if len(names) > 3 else "")
-        self.sel_label.config(text="Selected accounts (%d): %s" % (len(names), shown) if names else "No accounts selected")
-
-    def select_all(self):
-        self.sel = set(self.visible_ids)
-        self.after_select()
-
-    def selected_accounts(self):
-        return [a for a in self.accounts if a["id"] in self.sel]
-
-    def find(self, uid):
-        return next((a for a in self.accounts if a["id"] == uid), None)
-
-    def show_more(self):
-        b = self.more_btn
-        self.fill_group_menu()
-        try:
-            self.menu.tk_popup(b.winfo_rootx(), b.winfo_rooty() + b.winfo_height())
-        finally:
-            self.menu.grab_release()
-
-    def move_selected(self, direction):
-        accs = self.accounts
-        idx = [i for i, a in enumerate(accs) if a["id"] in self.sel]
-        if not idx:
-            return
-        if direction < 0:
-            for i in idx:
-                if i > 0 and accs[i - 1]["id"] not in self.sel:
-                    accs[i - 1], accs[i] = accs[i], accs[i - 1]
-        else:
-            for i in reversed(idx):
-                if i < len(accs) - 1 and accs[i + 1]["id"] not in self.sel:
-                    accs[i + 1], accs[i] = accs[i], accs[i + 1]
-        save_accounts(accs)
-        self.refresh_list()
-
-    # ---------- right panel ----------
-    def build_right(self, right):
-        tab_bar = FlowFrame(right, hgap=3, vgap=4, bg=BG2)
-        tab_bar.pack(fill="x", pady=(0, 10))
-        self.tab_btns = {}
-        for key, label in self.TABS:
-            b = RButton(tab_bar, label, lambda k=key: self.show_tab(k), "tab", padx=10, pady=6, radius=12)
-            tab_bar.add(b)
-            self.tab_btns[key] = b
-
-        log_box = self.log_box = RFrame(right, fill=mix(BG, "#000000", 0.35), height=150)
-        log_box.pack(side="bottom", fill="x", pady=(8, 0))
-        log_box.pack_propagate(False)
-        lf = log_box.inner
-        self.log_text = tk.Text(lf, bg=log_box.fill, fg="#c3c8d8", font=MONO, relief="flat", wrap="word",
-                                state="disabled", highlightthickness=0, bd=0, selectbackground=ACCENT, spacing1=1)
-        self.log_text.tag_configure("alt", background=mix(log_box.fill, "#ffffff", 0.035))
-        self.log_text.tag_configure("errbg", background=mix(log_box.fill, BAD_RED, 0.10))
-        self.log_text.tag_configure("ln", foreground=mix(FG_DIM, log_box.fill, 0.45))
-        self.log_text.tag_configure("ts", foreground=FG_DIM)
-        self.log_text.tag_configure("msg", foreground="#dde1ee")
-        self.log_text.tag_configure("err", foreground="#ff8a96")
-        lsb = ttk.Scrollbar(lf, orient="vertical", command=self.log_text.yview, style="Slim.Vertical.TScrollbar")
-        self.log_text.configure(yscrollcommand=lsb.set)
-        lsb.pack(side="right", fill="y")
-        self.log_text.pack(side="left", fill="both", expand=True)
-        mklabel(right, "Activity log (everything the app does is written here)", dim=True, font=FONT_S).pack(
-            side="bottom", anchor="w", pady=(8, 0))
-
-        self.page_area = tk.Frame(right, bg=BG2)
-        self.page_area.pack(fill="both", expand=True)
-        self.pages = {}
-        self.build_home_page()
-        self.build_launch_page()
-        self.build_layout_page()
-        self.build_monitor_page()
-        self.build_presets_page()
-        self.build_perf_page()
-        self.build_webhook_page()
-        self.build_settings_page()
-        self.build_help_page()
-
-    def new_page(self, key, title, subtitle=""):
-        page = tk.Frame(self.page_area, bg=BG2)
-        self.pages[key] = page
-        inner = tk.Frame(page, bg=BG2)
-        inner.pack(fill="both", expand=True, padx=8, pady=4)
-        mklabel(inner, title, font=FONT_H).pack(anchor="w")
-        accent_line(inner).pack(anchor="w", pady=(3, 4))
-        if subtitle:
-            mklabel(inner, subtitle, dim=True).pack(anchor="w", pady=(2, 8))
-        return inner
-
-    def show_tab(self, key):
-        if key == "macro":
-            self.open_macro()
-            return
-        self.current_tab = key
-        for k, page in self.pages.items():
-            page.pack_forget()
-            self.tab_btns[k].set_kind("tab")
-        self.pages[key].pack(fill="both", expand=True)
-        self.tab_btns[key].set_kind("tab_on")
-        if key == "presets":
-            self.refresh_presets()
-        elif key == "monitor":
-            self.mon_last_layout = None
-            self.update_monitor()
-        elif key == "layout":
-            self.lay_refresh()
-        elif key == "home":
-            self.home_force = True
-            self.update_home()
-
-    # ----- home -----
-    def build_home_page(self):
-        f = self.new_page("home", "Home", "Your accounts and how long they have been farming.")
-        self.home_info = mklabel(f, "", dim=True)
-        self.home_info.pack(anchor="w", pady=(0, 6))
-        row = tk.Frame(f, bg=BG2)
-        row.pack(fill="x", pady=(0, 8))
-        mkbtn(row, "Add account", self.add_account, "accent").pack(side="left")
-        mkbtn(row, "Check cookies", self.check_selected).pack(side="left", padx=6)
-        rng = tk.Frame(row, bg=BG2)
-        rng.pack(side="right")
-        mklabel(rng, "Show", dim=True).pack(side="left", padx=(0, 8))
-        if self.home_range not in ("7", "30", "all"):
-            self.home_range = "7"
-        self.home_range_btns = {}
-        for key, text in (("7", "7 days"), ("30", "30 days"), ("all", "All time")):
-            b = mkbtn(rng, text, lambda k=key: self.set_home_range(k),
-                      "tab_on" if key == self.home_range else "tab", padx=10, pady=4)
-            b.pack(side="left", padx=2)
-            self.home_range_btns[key] = b
-
-        body = tk.Frame(f, bg=BG2)
-        body.pack(fill="both", expand=True)
-        sb = ttk.Scrollbar(body, orient="vertical", style="Slim.Vertical.TScrollbar")
-        sb.pack(side="right", fill="y", padx=(4, 0))
-        cv = tk.Canvas(body, bg=BG2, highlightthickness=0, bd=0, yscrollcommand=sb.set)
-        cv.pack(side="left", fill="both", expand=True)
-        sb.config(command=cv.yview)
-        inner = tk.Frame(cv, bg=BG2)
-        win = cv.create_window((0, 0), window=inner, anchor="nw")
-
-        def fix(_e=None):
-            ch, ih = cv.winfo_height(), inner.winfo_reqheight()
-            cv.configure(scrollregion=(0, 0, cv.winfo_width(), max(ch, ih)))
-            if ih <= ch:
-                cv.yview_moveto(0)
-
-        def cfg(e):
-            cv.itemconfigure(win, width=e.width)
-            self.home_relayout(2 if e.width >= 760 else 1)
-            fix()
-
-        inner.bind("<Configure>", fix)
-        cv.bind("<Configure>", cfg)
-        self.scroll_areas.append((cv, inner))
-
-        tiles = tk.Frame(inner, bg=BG2)
-        tiles.pack(fill="x", pady=(0, 6))
-        self.home_tiles = {}
-        for i, (k, cap) in enumerate((("total", "Time in game"), ("count", "Sessions"), ("avg", "Average session"),
-                                      ("longest", "Longest session"), ("afk", "Anti-AFK inputs"))):
-            t = StatTile(tiles, cap)
-            t.grid(row=0, column=i, sticky="ew", padx=3)
-            tiles.grid_columnconfigure(i, weight=1, uniform="hometile")
-            self.home_tiles[k] = t
-        self.home_grid = tk.Frame(inner, bg=BG2)
-        self.home_grid.pack(fill="x")
-        g = self.home_grid
-        self.home_cards = [
-            ChartCard(g, "Time in game per day", "Hours your accounts spent in a game - hover a bar for the exact time.",
-                      draw_vbars),
-            ChartCard(g, "Time of day", "When your clients are most often in a game (your local time).",
-                      lambda c, *a: draw_vbars(c, *a, label_every=3)),
-            ChartCard(g, "Day of week", "Which days of the week you farm the most.", draw_vbars),
-            ChartCard(g, "By account", "Which accounts spent the most time in a game.", draw_hbars),
-            ChartCard(g, "By game", "Which games (places) they were in.", draw_hbars),
-        ]
-
-    def home_relayout(self, cols):
-        if cols == self.home_cols or not hasattr(self, "home_cards"):
-            return
-        self.home_cols = cols
-        g = self.home_grid
-        for c in range(2):
-            g.grid_columnconfigure(c, weight=1 if c < cols else 0, uniform="homecol" if c < cols else "")
-        for i, card in enumerate(self.home_cards):
-            if cols == 2:
-                row, col, span = (0, 0, 2) if i == 0 else ((i + 1) // 2, (i + 1) % 2, 1)
-            else:
-                row, col, span = i, 0, 1
-            card.grid(row=row, column=col, columnspan=span, sticky="nsew", padx=4, pady=5)
-
-    def set_home_range(self, key):
-        self.home_range = key
-        self.settings["home_range"] = key
-        save_settings(self.settings)
-        for k, b in self.home_range_btns.items():
-            b.set_kind("tab_on" if k == key else "tab")
-        self.home_force = True
-        self.update_home()
-
-    def refresh_home_charts(self):
-        if not hasattr(self, "home_cards"):
-            return
-        now = time.time()
-        days = {"7": 7, "30": 30}.get(self.home_range)
-        d = stats_aggregate(self.stats_db["sessions"], now, days)
-        ws_day = time.strftime("%Y-%m-%d", time.localtime(d["ws"])) if d["ws"] else ""
-        afk = sum(n for k, n in self.stats_db["afk"].items() if k >= ws_day)
-        t = self.home_tiles
-        t["total"].set(fmt_dur(d["total"]) if d["total"] else "0m")
-        t["count"].set(str(d["count"]))
-        t["avg"].set(fmt_dur(d["avg"]) if d["count"] else "-")
-        t["longest"].set(fmt_dur(d["longest"]) if d["count"] else "-")
-        t["afk"].set(str(afk))
-        lt = time.localtime(now)
-        c = self.home_cards
-        c[0].set_data(d["day_labels"], d["day_vals"], ACCENT, len(d["day_vals"]) - 1)
-        c[1].set_data(["%02d" % i for i in range(24)], d["per_hour"], "#3b82f6", lt.tm_hour)
-        c[2].set_data(["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"], d["per_wd"], "#8b5cf6", lt.tm_wday)
-        c[3].set_data(d["by_acc"], GREEN)
-        c[4].set_data(d["by_place"], "#f59e0b")
-
-    def update_home(self):
-        alive = self.alive_procs()
-        self.home_info.config(text=(
-            "Accounts: %d     Running clients: %d     In a game now: %d     Roblox windows: %d     Multi-instance: %s"
-            % (len(self.accounts), len(alive), len(self.sess_open), len(self.stats),
-               "ACTIVE" if self.multi.active else "NOT ACTIVE")
-        ))
-        if self.current_tab == "home" and (self.home_force or time.time() - self.home_last >= 15):
-            self.home_force = False
-            self.home_last = time.time()
-            self.refresh_home_charts()
-
-    # ----- play statistics -----
-    def sess_track(self, uid, info):
-        now = time.time()
-        place = str(info.get("place") or "")
-        rec = self.sess_open.get(uid)
-        pid = self.ingame_since.get(uid, (None,))[0]
-        if rec and ((place and rec["p"] and rec["p"] != place) or self.sess_pid.get(uid) != pid):
-            self.sess_close(uid)
-            rec = None
-        if rec is None:
-            a = self.find(uid)
-            rec = {"u": uid, "n": a["name"] if a else str(uid), "p": place, "g": info.get("game") or "",
-                   "s": now, "e": now}
-            self.stats_db["sessions"].append(rec)
-            self.sess_open[uid] = rec
-            self.sess_pid[uid] = pid
-        else:
-            if place and not rec["p"]:
-                rec["p"] = place
-            if info.get("game") and not rec["g"]:
-                rec["g"] = info["game"]
-        self.stats_dirty = True
-
-    def sess_close(self, uid):
-        rec = self.sess_open.pop(uid, None)
-        self.sess_pid.pop(uid, None)
-        if rec is None:
-            return
-        rec["e"] = time.time()
-        if rec["e"] - rec["s"] < 15:        # a flicker, not a real session
-            try:
-                self.stats_db["sessions"].remove(rec)
-            except ValueError:
-                pass
-        self.stats_dirty = True
-
-    def sess_beat(self, now):
-        for rec in self.sess_open.values():
-            rec["e"] = now
-        if self.sess_open:
-            self.stats_dirty = True
-        if self.stats_dirty and now - self.stats_saved >= 60:
-            self.stats_dirty = False
-            self.stats_saved = now
-            db = {"sessions": list(self.stats_db["sessions"]), "afk": dict(self.stats_db["afk"])}
-            threading.Thread(target=save_sessions, args=(db,), daemon=True).start()
-
-    def stats_afk(self, n):
-        k = time.strftime("%Y-%m-%d")
-        self.stats_db["afk"][k] = self.stats_db["afk"].get(k, 0) + n
-        self.stats_dirty = True
-
-    # ----- launch -----
-    def build_launch_page(self):
-        f = self.new_scroll_page("launch", "Launch / Join", "Choose where the selected accounts go, then press Launch.")
-        self.sel_label = mklabel(f, "No accounts selected", fg=GREEN)
-        self.sel_label.pack(anchor="w")
-        head = tk.Frame(f, bg=BG2)
-        head.pack(anchor="w", fill="x", pady=(12, 6))
-        tk.Frame(head, bg=ACCENT, width=3).pack(side="left", fill="y", padx=(0, 8))
-        mklabel(head, "Where should they go?", font=FONT_B, fg=ACCENT_TXT).pack(side="left")
-
-        g = tk.Frame(f, bg=BG2)
-        g.pack(fill="x")
-        g.columnconfigure(1, weight=1)
-
-        def radio(row, text, value, hint):
-            mkradio(g, text, self.mode, value).grid(row=row, column=0, columnspan=3, sticky="w", pady=(6, 0))
-            mklabel(g, hint, dim=True, font=FONT_S).grid(row=row + 1, column=0, columnspan=3, sticky="w", padx=22)
-
-        radio(0, "Join a game", "game", "Roblox picks any public server, like the normal Play button.")
-        mklabel(g, "Place ID or link").grid(row=2, column=0, sticky="w", padx=22, pady=4)
-        self.place_box = ttk.Combobox(g, textvariable=self.place, values=self.settings["recent_places"])
-        self.place_box.grid(row=2, column=1, sticky="ew", padx=6, ipady=3)
-        self.place_box.bind("<FocusIn>", lambda _e: self.mode.get() not in ("game", "server") and self.mode.set("game"))
-        mkbtn(g, "Search game...", self.search_game_dialog).grid(row=2, column=2, padx=6)
-
-        radio(3, "Join a specific server", "server", "Put accounts into one exact server (Job ID). Leave empty to pick a random one.")
-        mklabel(g, "Job ID").grid(row=5, column=0, sticky="w", padx=22, pady=4)
-        je = mkentry(g, self.job)
-        je.grid(row=5, column=1, sticky="ew", padx=6)
-        je.bind("<FocusIn>", lambda _e: self.mode.set("server"))
-        bf = tk.Frame(g, bg=BG2)
-        bf.grid(row=5, column=2)
-        mkbtn(bf, "Random", self.pick_random).pack(side="left", padx=(6, 0))
-        mkbtn(bf, "Pick server...", self.server_picker_dialog).pack(side="left", padx=6)
-
-        radio(6, "Join a private server", "private", "Join a VIP / private server.")
-        mklabel(g, "Private server link").grid(row=8, column=0, sticky="w", padx=22, pady=4)
-        pe = mkentry(g, self.private)
-        pe.grid(row=8, column=1, columnspan=2, sticky="ew", padx=6)
-        pe.bind("<FocusIn>", lambda _e: self.mode.set("private"))
-
-        radio(9, "Follow a player", "player", "Join the server a friend or any player is currently in.")
-        mklabel(g, "Username").grid(row=11, column=0, sticky="w", padx=22, pady=4)
-        fe = mkentry(g, self.player)
-        fe.grid(row=11, column=1, columnspan=2, sticky="ew", padx=6)
-        fe.bind("<FocusIn>", lambda _e: self.mode.set("player"))
-
-    def search_game_dialog(self):
-        dlg = tk.Toplevel(self.root, bg=BG2)
-        dlg.title("Search game")
-        dlg.geometry("780x620")
-        dlg.minsize(440, 380)
-        dlg.transient(self.root)
-        state = {"token": 0, "tiles": [], "by_place": {}, "sel": None, "cols": 0}
-        var = tk.StringVar(value="")
-        top = tk.Frame(dlg, bg=BG2)
-        top.pack(fill="x", padx=14, pady=(12, 4))
-        e = mkentry(top, var)
-        e.pack(side="left", fill="x", expand=True)
-        e.entry.focus_set()
-        status = mklabel(dlg, "Type a game name and press Enter.", dim=True, font=FONT_S)
-        status.pack(anchor="w", padx=16, pady=(0, 6))
-        mkbtn(dlg, "Select", lambda: choose(), "accent", padx=22, pady=6).pack(side="bottom", pady=12)
-        body = tk.Frame(dlg, bg=BG2)
-        body.pack(fill="both", expand=True, padx=(14, 8))
-        sb = ttk.Scrollbar(body, orient="vertical", style="Slim.Vertical.TScrollbar")
-        sb.pack(side="right", fill="y", padx=(4, 0))
-        cv = tk.Canvas(body, bg=BG2, highlightthickness=0, bd=0, yscrollcommand=sb.set, yscrollincrement=40)
-        cv.pack(side="left", fill="both", expand=True)
-        sb.config(command=cv.yview)
-        inner = tk.Frame(cv, bg=BG2)
-        win = cv.create_window((0, 0), window=inner, anchor="nw")
-
-        def fix_scroll():
-            ch, ih = cv.winfo_height(), inner.winfo_reqheight()
-            cv.configure(scrollregion=(0, 0, cv.winfo_width(), max(ch, ih)))
-            if ih <= ch:
-                cv.yview_moveto(0)
-
-        def regrid(force=False):
-            cols = max(1, cv.winfo_width() // (GameTile.W + 10))
-            if not force and cols == state["cols"]:
-                return
-            state["cols"] = cols
-            for c in range(40):
-                inner.grid_columnconfigure(c, weight=1 if c < cols else 0)
-            for i, t in enumerate(state["tiles"]):
-                t.grid(row=i // cols, column=i % cols, padx=5, pady=5)
-
-        def on_cfg(ev):
-            cv.itemconfigure(win, width=ev.width)
-            regrid()
-            fix_scroll()
-
-        inner.bind("<Configure>", lambda _e: fix_scroll())
-        cv.bind("<Configure>", on_cfg)
-        dlg.bind("<MouseWheel>", lambda ev: cv.yview_scroll(-1 if ev.delta > 0 else 1, "units")
-                 if inner.winfo_reqheight() > cv.winfo_height() else None)
-
-        def select(tile):
-            old = state["sel"]
-            if old is not None and old is not tile and old.winfo_exists():
-                old.set_sel(False)
-            state["sel"] = tile
-            tile.set_sel(True)
-
-        def choose(tile=None):
-            tile = tile or state["sel"]
-            if tile is None:
-                return
-            g = tile.game
-            self.place.set(g["place"])
-            self.mode.set("game")
-            self.log("Game selected: %s (%s)" % (g["name"], g["place"]))
-            dlg.destroy()
-
-        def double(tile):
-            select(tile)
-            choose(tile)
-
-        def fill(tok, res):
-            if tok != state["token"] or not dlg.winfo_exists():
-                return
-            if not res:
-                status.config(text="No games found.")
-                self.log("No games found.")
-                return
-            status.config(text="%d games - click to select, double-click to pick." % len(res))
-            for g in res:
-                t = GameTile(inner, g, select, double)
-                state["tiles"].append(t)
-                state["by_place"][g["place"]] = t
-            regrid(True)
-            cv.yview_moveto(0)
-
-        def fail(tok, err):
-            if tok == state["token"] and dlg.winfo_exists():
-                status.config(text="Search failed: %s" % err)
-            self.log("ERROR: %s" % err)
-
-        def make_icon(data):
-            if Image is None:
-                return ("raw", data)
-            im = Image.open(io.BytesIO(data)).convert("RGBA").resize((GameTile.ICON, GameTile.ICON), Image.LANCZOS)
-            try:
-                from PIL import ImageDraw
-                mask = Image.new("L", im.size, 0)
-                ImageDraw.Draw(mask).rounded_rectangle((0, 0, im.size[0] - 1, im.size[1] - 1), radius=16, fill=255)
-                out = Image.new("RGBA", im.size, (0, 0, 0, 0))
-                out.paste(im, (0, 0), mask)
-                im = out
-            except Exception:
-                pass
-            return ("pil", im)
-
-        def set_icon(tok, place, icon):
-            tile = state["by_place"].get(place)
-            if tok != state["token"] or tile is None or not tile.winfo_exists():
-                return
-            try:
-                if icon[0] == "pil":
-                    photo = ImageTk.PhotoImage(icon[1])
-                else:
-                    photo = tk.PhotoImage(data=base64.b64encode(icon[1]))
-            except Exception:
-                return
-            tile.set_icon(photo)
-
-        def do_search(_e=None):
-            q = var.get().strip()
-            if not q:
-                return
-            state["token"] += 1
-            tok = state["token"]
-            for t in state["tiles"]:
-                t.destroy()
-            state["tiles"], state["by_place"], state["sel"], state["cols"] = [], {}, None, 0
-            status.config(text="Searching...")
-            self.log("Searching games: %s" % q)
-
-            def load_one(g, url):
-                if tok != state["token"]:
-                    return
-                try:
-                    icon = make_icon(requests.get(url, headers=UA, timeout=15).content)
-                except Exception:
-                    return
-                self.q.put(lambda: set_icon(tok, g["place"], icon))
-
-            def run():
-                try:
-                    res = search_games(q)
-                except Exception as ex:
-                    self.q.put(lambda ex=ex: fail(tok, ex))
-                    return
-                self.q.put(lambda: fill(tok, res))
-                try:
-                    urls = fetch_game_icons([g.get("universe") for g in res])
-                except Exception:
-                    return
-                from concurrent.futures import ThreadPoolExecutor
-                with ThreadPoolExecutor(6) as ex:
-                    for g in res:
-                        url = urls.get(str(g.get("universe")))
-                        if url:
-                            ex.submit(load_one, g, url)
-
-            threading.Thread(target=run, daemon=True).start()
-
-        e.bind("<Return>", do_search)
-        mkbtn(top, "Search", do_search, "accent").pack(side="left", padx=6)
-
-    def pick_random(self):
-        try:
-            place = parse_place(self.place.get())
-        except RuntimeError as e:
-            self.log("ERROR: %s" % e)
-            return
-        self.log("Looking for a random server...")
-
-        def done(s):
-            self.job.set(s["id"])
-            self.mode.set("server")
-            self.log("Server selected: %s (%s/%s players)" % (s["id"], s.get("playing"), s.get("maxPlayers")))
-
-        self.bg(lambda: random_server(place), done)
-
-    # ----- server picker -----
-    def server_picker_dialog(self):
-        old = getattr(self, "server_dlg", None)
-        if old is not None and old.winfo_exists():
-            old.deiconify()
-            old.lift()
-            return
-        dlg = tk.Toplevel(self.root, bg=BG2)
-        self.server_dlg = dlg
-        dlg.title("Pick server")
-        dlg.geometry("900x620")
-        dlg.minsize(480, 380)
-        dlg.transient(self.root)
-        state = {"token": 0, "tiles": [], "sel": None, "sel_id": None, "cols": 0, "servers": [],
-                 "icon": None, "name": "", "letter": "?"}
-        sort_var = tk.StringVar(value="Most players")
-        top = tk.Frame(dlg, bg=BG2)
-        top.pack(fill="x", padx=14, pady=(12, 4))
-        mklabel(top, "Place ID or link").pack(side="left")
-        e = mkentry(top, self.place, 22)
-        e.pack(side="left", padx=8)
-        mkbtn(top, "Refresh", lambda: load(), "accent").pack(side="left")
-        sort_box = ttk.Combobox(top, textvariable=sort_var, state="readonly", width=15,
-                                values=("Most players", "Fewest players", "Best ping"))
-        sort_box.pack(side="right")
-        mklabel(top, "Sort").pack(side="right", padx=(0, 6))
-        status = mklabel(dlg, "Enter a Place ID or a game link and press Enter.", dim=True, font=FONT_S)
-        status.pack(anchor="w", padx=16, pady=(0, 6))
-        mkbtn(dlg, "Select", lambda: choose(), "accent", padx=22, pady=6).pack(side="bottom", pady=12)
-        body = tk.Frame(dlg, bg=BG2)
-        body.pack(fill="both", expand=True, padx=(14, 8))
-        sb = ttk.Scrollbar(body, orient="vertical", style="Slim.Vertical.TScrollbar")
-        sb.pack(side="right", fill="y", padx=(4, 0))
-        cv = tk.Canvas(body, bg=BG2, highlightthickness=0, bd=0, yscrollcommand=sb.set, yscrollincrement=40)
-        cv.pack(side="left", fill="both", expand=True)
-        sb.config(command=cv.yview)
-        inner = tk.Frame(cv, bg=BG2)
-        win = cv.create_window((0, 0), window=inner, anchor="nw")
-
-        def fix_scroll():
-            ch, ih = cv.winfo_height(), inner.winfo_reqheight()
-            cv.configure(scrollregion=(0, 0, cv.winfo_width(), max(ch, ih)))
-            if ih <= ch:
-                cv.yview_moveto(0)
-
-        def regrid(force=False):
-            cols = max(1, cv.winfo_width() // (ServerTile.W + 10))
-            if not force and cols == state["cols"]:
-                return
-            state["cols"] = cols
-            for c in range(40):
-                inner.grid_columnconfigure(c, weight=1 if c < cols else 0)
-            for i, t in enumerate(state["tiles"]):
-                t.grid(row=i // cols, column=i % cols, padx=5, pady=5)
-
-        def on_cfg(ev):
-            cv.itemconfigure(win, width=ev.width)
-            regrid()
-            fix_scroll()
-
-        inner.bind("<Configure>", lambda _e: fix_scroll())
-        cv.bind("<Configure>", on_cfg)
-        dlg.bind("<MouseWheel>", lambda ev: cv.yview_scroll(-1 if ev.delta > 0 else 1, "units")
-                 if inner.winfo_reqheight() > cv.winfo_height() else None)
-
-        def select(tile):
-            old_t = state["sel"]
-            if old_t is not None and old_t is not tile and old_t.winfo_exists():
-                old_t.set_sel(False)
-            state["sel"] = tile
-            state["sel_id"] = tile.server.get("id")
-            tile.set_sel(True)
-
-        def choose(tile=None):
-            tile = tile or state["sel"]
-            if tile is None:
-                status.config(text="Click a server first.")
-                return
-            sv = tile.server
-            self.job.set(sv["id"])
-            self.mode.set("server")
-            self.log("Server selected: %s (%s/%s players)" % (sv["id"], sv.get("playing"), sv.get("maxPlayers")))
-            dlg.destroy()
-
-        def double(tile):
-            select(tile)
-            choose(tile)
-
-        def ordered(servers, how):
-            sv = list(servers)
-            if how == "Fewest players":
-                sv.sort(key=lambda x: x.get("playing", 0))
-            elif how == "Best ping":
-                sv.sort(key=lambda x: x["ping"] if isinstance(x.get("ping"), (int, float)) else 10 ** 6)
-            else:
-                sv.sort(key=lambda x: -x.get("playing", 0))
-            return sv
-
-        def build_tiles():
-            for t in state["tiles"]:
-                t.destroy()
-            state["tiles"], state["sel"], state["cols"] = [], None, 0
-            for sv in state["servers"]:
-                t = ServerTile(inner, sv, state["letter"], select, double)
-                if state["icon"] is not None:
-                    t.icon = state["icon"]
-                    t.draw()
-                if sv.get("id") == state["sel_id"]:
-                    state["sel"] = t
-                    t.set_sel(True)
-                state["tiles"].append(t)
-            regrid(True)
-            cv.yview_moveto(0)
-
-        def update_status(how):
-            head = (state["name"] + " - ") if state["name"] else ""
-            status.config(text="%s%d servers, sorted by: %s. Click to select, double-click to pick."
-                               % (head, len(state["servers"]), how.lower()))
-
-        def fill(tok, servers, how):
-            if tok != state["token"] or not dlg.winfo_exists():
-                return
-            state["servers"] = servers
-            if not servers:
-                status.config(text="No public servers found for this place.")
-                self.log("No public servers found.")
-                return
-            update_status(how)
-            build_tiles()
-            self.log("Loaded %d server(s)." % len(servers))
-
-        def fail(tok, err):
-            if tok == state["token"] and dlg.winfo_exists():
-                status.config(text="Loading failed: %s" % err)
-            self.log("ERROR: %s" % err)
-
-        def set_name(tok, name):
-            if tok != state["token"] or not dlg.winfo_exists():
-                return
-            state["name"], state["letter"] = name, name[:1]
-            for t in state["tiles"]:
-                t.letter = (name[:1] or "?").upper()
-                t.draw()
-            if state["servers"]:
-                update_status(sort_var.get())
-
-        def set_icon(tok, pil):
-            if tok != state["token"] or not dlg.winfo_exists():
-                return
-            try:
-                photo = ImageTk.PhotoImage(pil)
-            except Exception:
-                return
-            state["icon"] = photo
-            for t in state["tiles"]:
-                t.set_icon(photo)
-
-        def load(_e=None):
-            try:
-                place = parse_place(self.place.get())
-            except RuntimeError as ex:
-                status.config(text=str(ex))
-                return
-            state["token"] += 1
-            tok = state["token"]
-            how = sort_var.get()
-            if state.get("place") != place:       # another game: icon and name must be fetched again
-                state["place"], state["icon"], state["name"], state["letter"] = place, None, "", "?"
-            for t in state["tiles"]:
-                t.destroy()
-            state["tiles"], state["servers"], state["sel"], state["cols"] = [], [], None, 0
-            status.config(text="Loading servers...")
-            self.log("Loading servers for place %s (%s)..." % (place, how.lower()))
-
-            def run():
-                try:
-                    if how == "Best ping":
-                        # ping has no server-side order: take both ends of the list and sort them here
-                        merged = {}
-                        for order in ("Desc", "Asc"):
-                            for sv in fetch_servers(place, 100, order):
-                                merged[sv["id"]] = sv
-                        servers = list(merged.values())
-                    else:
-                        # Roblox sorts: Asc = emptiest first, Desc = fullest first
-                        servers = fetch_servers(place, 100, "Asc" if how == "Fewest players" else "Desc")
-                except Exception as ex:
-                    self.q.put(lambda ex=ex: fail(tok, ex))
-                    return
-                servers = ordered(servers, how)
-                self.q.put(lambda: fill(tok, servers, how))
-                if not servers or state["icon"] is not None or state["name"]:
-                    return
-                name, url = fetch_place_info(place)
-                if name:
-                    self.q.put(lambda: set_name(tok, name))
-                if url and Image is not None:
-                    try:
-                        icon = make_round_icon(requests.get(url, headers=UA, timeout=15).content, ServerTile.ICON, 12)
-                    except Exception:
-                        icon = None
-                    if icon is not None:
-                        self.q.put(lambda: set_icon(tok, icon))
-
-            threading.Thread(target=run, daemon=True).start()
-
-        e.bind("<Return>", load)
-        sort_var.trace_add("write", lambda *_a: load())
-        try:
-            parse_place(self.place.get())
-        except RuntimeError:
-            e.entry.focus_set()
-        else:
-            load()
-
-    # ----- layout -----
-    LAY_INT = {"cols": (0, 60), "gap": (0, 200), "margin": (0, 1000), "w": (100, 7680), "h": (100, 4320),
-               "wait_ms": (0, 30000)}
-
-    def build_layout_page(self):
-        f = self.new_scroll_page("layout", "Windows & Layout", "Spread your Roblox windows over the screen.")
-        cfg = dict(LAYOUT_DEFAULTS, **(self.settings.get("layout") or {}))
-        self.settings["layout"] = cfg
-        self.lay_cfg_ready = False
-        V = self.lay_v = {}
-        for k in ("cols", "gap", "margin", "w", "h", "wait_ms"):
-            V[k] = tk.StringVar(value=str(cfg[k]))
-        V["size_mode"] = tk.StringVar(value=cfg["size_mode"])
-        V["monitor"] = tk.StringVar()
-        for k in ("stretch_last", "borderless", "bypass_min", "full_monitor", "auto_capture", "hotkeys", "live_apply", "keep_layout", "hide_covered"):
-            V[k] = tk.BooleanVar(value=bool(cfg[k]))
-        V["size_mode"].trace_add("write", lambda *_a: self.lay_changed())
-        ch = self.lay_changed
-
-        # --- preview
-        self.section(f, "Preview", first=True)
-        self.lay_cv = tk.Canvas(f, height=250, bg=mix(BG, "#000000", 0.25), highlightthickness=1, highlightbackground=BORDER, bd=0)
-        self.lay_cv.pack(fill="x")
-        self.lay_cv.bind("<Configure>", lambda _e: self.lay_draw())
-        self.lay_cv.bind("<ButtonPress-1>", self.lay_drag_start)
-        self.lay_cv.bind("<B1-Motion>", self.lay_drag_move)
-        self.lay_cv.bind("<ButtonRelease-1>", self.lay_drag_end)
-        self.lay_font = tkfont.Font(font=("Segoe UI", 8, "bold"))
-        self.lay_caption = mklabel(f, "", dim=True, font=FONT_S)
-        self.lay_caption.pack(anchor="w", pady=(4, 0))
-        mklabel(f, "Drag a cell onto another one to swap those two accounts.", dim=True, font=FONT_S).pack(anchor="w")
-        row = tk.Frame(f, bg=BG2)
-        row.pack(fill="x", pady=(6, 0))
-        self.lay_note = mklabel(row, "", dim=True, font=FONT_S, justify="left", wraplength=480)
-        self.lay_note.pack(side="left", anchor="w")
-        InfoIcon(row, "Windows can be moved by this app to ANY size. Roblox itself refuses to get smaller than a "
-                      "minimum size when you drag it by hand; with 'Bypass minimum size' on, this app skips that "
-                      "limit. 'Re-measure' shows the minimum size Roblox enforces on a normal resize.").pack(side="right")
-        mkbtn(row, "Re-measure", self.lay_measure).pack(side="right", padx=8)
-
-        # --- screen
-        self.section(f, "Screen")
-        def mon_combo(r):
-            self.lay_mon_cb = mkcombo(r, V["monitor"], [], 44, ch)
-            self.lay_mon_cb.pack(side="left")
-
-        self.line(f, "Monitor", mon_combo,
-                  "The screen the windows are spread over. The main (primary) screen is always Monitor 1.")
-        self.lay_refresh_monitors()
-        self.check_line(f, "Cover the taskbar (use the whole monitor)", V["full_monitor"], ch,
-                        "Off: windows stay inside the work area and never go under the taskbar.\n"
-                        "On: the whole monitor is used.", "Off by default - the taskbar stays visible.")
-
-        # --- grid
-        self.section(f, "Grid")
-        self.check_line(f, "Apply changes immediately", V["live_apply"], ch,
-                        "When on, every change below re-arranges the windows right away (after a short pause). "
-                        "When off, press 'Arrange now'.", "Windows follow the settings as you change them.")
-        self.line(f, "Columns", lambda r: mkspin(r, V["cols"], 0, 60, ch, 5).pack(side="left"),
-                  "How many windows per row. 0 = automatic: the app picks the number that gives the nicest window shape.")
-        self.hint(f, "0 = automatic.")
-        self.line(f, "Gap between windows (px)", lambda r: mkspin(r, V["gap"], 0, 200, ch, 5).pack(side="left"),
-                  "Empty space between neighbouring windows.")
-        self.line(f, "Margin around the grid (px)", lambda r: mkspin(r, V["margin"], 0, 1000, ch, 5).pack(side="left"),
-                  "Empty space between the grid and the screen edge.")
-        self.hint(f, "")
-        mklabel(f, "Window size").pack(anchor="w")
-        mkradio(f, "Fit to the grid (windows fill the screen)", V["size_mode"], "fit").pack(anchor="w")
-        crow = tk.Frame(f, bg=BG2)
-        crow.pack(anchor="w")
-        mkradio(crow, "Custom size", V["size_mode"], "custom").pack(side="left")
-        self.lay_size_spins = [mkspin(crow, V["w"], 100, 7680, ch, 6), mkspin(crow, V["h"], 100, 4320, ch, 6)]
-        self.lay_size_spins[0].pack(side="left", padx=(12, 4))
-        mklabel(crow, "\u00d7").pack(side="left")
-        self.lay_size_spins[1].pack(side="left", padx=4)
-        mklabel(crow, "px").pack(side="left", padx=(2, 0))
-        InfoIcon(crow, "Every window gets exactly this size. If they do not all fit on the screen, they overlap "
-                       "evenly instead of leaving it.").pack(side="left", padx=8)
-        self.hint(f, "Tip: with a custom size and columns = 0 the app fits as many windows per row as possible. "
-                     "Width and height unlock only with 'Custom size'.")
-        self.lay_stretch_cb = self.check_line(f, "Stretch the last row to the full width", V["stretch_last"], ch,
-                        "When the last row is not full, its windows grow to fill the row (only in 'Fit to the grid').",
-                        "Avoids an empty gap at the end.")
-        self.check_line(f, "Remove window borders", V["borderless"], ch,
-                        "Removes the title bar and frame so the windows touch each other with no wasted pixels. "
-                        "'Restore borders' brings them back.", "Cleaner grid, no title bars.")
-        self.check_line(f, "Bypass Roblox's minimum window size", V["bypass_min"], ch,
-                        "Lets windows be smaller than Roblox normally allows.", "Needed for very small windows.")
-
-        # --- automation
-        self.section(f, "Automation")
-        self.check_line(f, "Auto-capture new Roblox windows", V["auto_capture"], ch,
-                        "Watches for Roblox windows that open or close and arranges the grid again by itself.",
-                        "Re-arranges when a window opens or closes (OFF by default).")
-        self.line(f, "Wait (milliseconds)", lambda r: self._lay_wait_spin(r, ch),
-                  "How long to wait after a window appears before arranging, so it can finish opening.")
-        self.hint(f, "Short wait so the new window can finish opening.")
-        self.check_line(f, "Keep windows at their layout size", V["keep_layout"], ch,
-                        "Every few seconds checks the Roblox windows and puts back any window whose size changed "
-                        "(Roblox resets it on rejoin, teleport or when a game loads). Windows made big with F11 and "
-                        "minimized windows are left alone. Manually resized windows are put back too.",
-                        "Fixes windows that grow back to big after a rejoin (ON by default).")
-        self.check_line(f, "Minimize Roblox windows covered by other windows", V["hide_covered"], ch,
-                        "Every few seconds checks which Roblox windows are fully hidden behind other windows and "
-                        "minimizes them (they keep running). A window you bring back yourself is not minimized again.",
-                        "Hidden windows are minimized, windows you open stay open (OFF by default).")
-        self.check_line(f, "Enable hotkeys (F11 window size, F12 blocked)", V["hotkeys"], ch,
-                        "F11 on a Roblox window in front: full screen, press again for a bit smaller window, "
-                        "again to go back into its layout cell. F12 does nothing in Roblox, so it cannot start "
-                        "a recording. Both keys work only while a Roblox window is in front, other programs "
-                        "keep them. Ctrl+Alt+F9 arranges all windows from any program.",
-                        "F11 full screen / smaller / layout, F12 blocked in Roblox, Ctrl+Alt+F9 arrange.")
-
-        # --- windows
-        self.section(f, "Your Roblox windows")
-        self.lay_summary = mklabel(f, "Looking for windows...", dim=True, font=FONT_S)
-        self.lay_summary.pack(anchor="w", pady=(0, 6))
-        rf = RFrame(f, height=290)
-        rf.pack(fill="x")
-        rf.pack_propagate(False)
-        self.lay_rows, self.lay_row_order = {}, []
-        tsb = ttk.Scrollbar(rf.inner, orient="vertical", style="Slim.Vertical.TScrollbar")
-        tsb.pack(side="right", fill="y", padx=(4, 0))
-        self.lay_canvas = self.lay_tree = tk.Canvas(rf.inner, bg=rf.fill, highlightthickness=0, bd=0,
-                                                    yscrollcommand=tsb.set)
-        self.lay_canvas.pack(side="left", fill="both", expand=True)
-        tsb.config(command=self.lay_canvas.yview)
-        self.lay_inner = tk.Frame(self.lay_canvas, bg=rf.fill)
-        self.lay_win = self.lay_canvas.create_window((0, 0), window=self.lay_inner, anchor="nw")
-        self.lay_inner.bind("<Configure>", lambda _e: self.lay_list_fix())
-        self.lay_canvas.bind("<Configure>", lambda e: (self.lay_canvas.itemconfigure(self.lay_win, width=e.width),
-                                                       self.lay_list_fix()))
-        self.hint(f, "Double-click a row to take that window out of the grid (or put it back). Hover an avatar to see the account.")
-        brow = tk.Frame(f, bg=BG2)
-        brow.pack(anchor="w", pady=(2, 10))
-        mkbtn(brow, "Arrange now", self.arrange, "accent").pack(side="left")
-        mkbtn(brow, "Refresh list", self.lay_refresh).pack(side="left", padx=8)
-        mkbtn(brow, "Restore borders", self.lay_restore_borders).pack(side="left")
-        InfoIcon(brow, "Arrange now: puts every window in the grid.\nRefresh list: looks for windows again.\n"
-                       "Restore borders: gives the windows back their title bar and frame.").pack(side="left", padx=8)
-        self.lay_snap = tuple(cfg[k] for k in ("monitor", "cols", "gap", "margin", "size_mode", "w", "h",
-                                              "stretch_last", "borderless", "bypass_min", "full_monitor"))
-        self.lay_cfg_ready = True
-        self.lay_update_state()
-        self.lay_update_note()
-
-    def lay_update_state(self):
-        # width / height only matter for a custom size; "stretch last row" only for fit-to-grid
-        try:
-            custom = self.lay_v["size_mode"].get() == "custom"
-            for sp in self.lay_size_spins:
-                sp.configure(state="normal" if custom else "disabled")
-            self.lay_stretch_cb.configure(state="disabled" if custom else "normal")
-        except (AttributeError, tk.TclError):
-            return
-
-    def _lay_wait_spin(self, row, cmd):
-        sp = mkspin(row, self.lay_v["wait_ms"], 0, 30000, cmd, 7)
-        sp.configure(increment=100)
-        sp.pack(side="left")
-
-    def lay_apply_cfg(self, new):
-        # load a whole layout config (from a preset) into the Layout tab
-        cfg = dict(LAYOUT_DEFAULTS, **new)
-        self.settings["layout"] = cfg
-        V = self.lay_v
-        self.lay_cfg_ready = False
-        for k in ("cols", "gap", "margin", "w", "h", "wait_ms"):
-            V[k].set(str(cfg[k]))
-        V["size_mode"].set(cfg["size_mode"])
-        for k in ("stretch_last", "borderless", "bypass_min", "full_monitor", "auto_capture", "hotkeys", "live_apply", "keep_layout", "hide_covered"):
-            V[k].set(bool(cfg[k]))
-        self.lay_snap = tuple(cfg[k] for k in ("monitor", "cols", "gap", "margin", "size_mode", "w", "h",
-                                              "stretch_last", "borderless", "bypass_min", "full_monitor"))
-        self.lay_refresh_monitors()
-        self.lay_cfg_ready = True
-        self.lay_update_state()
-        self.lay_changed()
-
-    # --- settings -> config
-    def lay_changed(self):
-        if not getattr(self, "lay_cfg_ready", False):
-            return
-        cfg, V = self.settings["layout"], self.lay_v
-        labels = self.lay_mon_labels()
-        if V["monitor"].get() in labels:
-            cfg["monitor"] = labels.index(V["monitor"].get())
-        for k, (lo, hi) in self.LAY_INT.items():
-            cfg[k] = _int(V[k].get(), LAYOUT_DEFAULTS[k], lo, hi)
-        cfg["size_mode"] = V["size_mode"].get()
-        for k in ("stretch_last", "borderless", "bypass_min", "full_monitor", "auto_capture", "hotkeys", "live_apply", "keep_layout", "hide_covered"):
-            cfg[k] = bool(V[k].get())
-        save_settings(self.settings)
-        keys = ("monitor", "cols", "gap", "margin", "size_mode", "w", "h", "stretch_last", "borderless",
-                "bypass_min", "full_monitor")
-        snap = tuple(cfg[k] for k in keys)
-        if snap != getattr(self, "lay_snap", None):
-            first = getattr(self, "lay_snap", None) is None
-            self.lay_snap = snap
-            if cfg["live_apply"] and not first:
-                if getattr(self, "lay_job", None):
-                    self.root.after_cancel(self.lay_job)
-                self.lay_job = self.root.after(500, lambda: self.arrange(keep_min=True))
-        if cfg["hotkeys"] != bool(self.lay_hk):
-            self.lay_hotkeys_apply()
-        self.lay_update_state()
-        self.lay_update_note()
-        self.lay_draw()
-
-    # --- monitors
-    def lay_mon_labels(self):
-        return ["Monitor %d - %d \u00d7 %d%s" % (i + 1, m["w"], m["h"], " (primary)" if m["primary"] else "")
-                for i, m in enumerate(self.lay_mons)]
-
-    def lay_refresh_monitors(self):
-        self.lay_mons = list_monitors()
-        labels = self.lay_mon_labels()
-        idx = min(self.settings["layout"]["monitor"], len(labels) - 1)
-        self.lay_mon_cb.configure(values=labels)
-        self.lay_v["monitor"].set(labels[idx])
-
-    def lay_cur_mon(self):
-        if not self.lay_mons:
-            self.lay_mons = list_monitors()
-        return self.lay_mons[min(self.settings["layout"]["monitor"], len(self.lay_mons) - 1)]
-
-    # --- window list
-    def lay_gather(self):
-        # (windows ordered like the account list, number of Roblox processes without a window)
-        pids = list_roblox_pids()
-        hm = find_window_map(pids)
-        try:
-            by_pid = {p.pid: uid for uid, p in dict(self.procs).items()}
-        except RuntimeError:
-            by_pid = {}
-        order = {a["id"]: i for i, a in enumerate(self.accounts)}
-        names = {a["id"]: a["name"] for a in self.accounts}
-        rank = {k: i for i, k in enumerate(self.settings.get("layout_order") or [])}
-        wins = []
-        for pid, hwnd in hm.items():
-            uid = by_pid.get(pid)
-            key = str(uid) if uid is not None else "pid:%d" % pid
-            rc = wintypes.RECT()
-            _WU.GetWindowRect(hwnd, ctypes.byref(rc))
-            wins.append(dict(hwnd=hwnd, pid=pid, uid=uid, key=key, name=names.get(uid) or "Roblox",
-                             order=rank.get(key, 10 ** 6 + order.get(uid, 10 ** 6)),
-                             iconic=bool(_WU.IsIconic(hwnd)), rect=(rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top)))
-        wins.sort(key=lambda w: (w["order"], w["pid"]))
-        return wins, len(set(pids) - set(hm))
-
-    def lay_refresh(self):
-        try:
-            self.lay_refresh_monitors()
-        except tk.TclError:
-            return
-        self.bg(self.lay_gather, self.lay_got_windows)
-
-    def lay_list_fix(self):
-        try:
-            ch, ih = self.lay_canvas.winfo_height(), self.lay_inner.winfo_reqheight()
-            self.lay_canvas.configure(scrollregion=(0, 0, self.lay_canvas.winfo_width(), max(ch, ih)))
-            if ih <= ch:
-                self.lay_canvas.yview_moveto(0)
-        except (AttributeError, tk.TclError):
-            pass
-
-    def lay_got_windows(self, res):
-        self.lay_wins, orphans = res
-        self.lay_orph = orphans
-        try:
-            rows = self.lay_rows
-            pids = [w["pid"] for w in self.lay_wins]
-            for pid in [p for p in rows if p not in pids]:
-                rows.pop(pid).destroy()
-            for i, w in enumerate(self.lay_wins, 1):
-                row = rows.get(w["pid"])
-                if row is None:
-                    row = rows[w["pid"]] = WinRow(self.lay_inner, self, w["pid"], self.lay_toggle_pid)
-                x, y, cw, ch = w["rect"]
-                pos = "minimized" if w["iconic"] else "%d, %d  -  %d \u00d7 %d" % (x, y, cw, ch)
-                row.update_state(n=i, uid=w["uid"], name=w["name"], pid=w["pid"], pos=pos,
-                                 in_grid=w["pid"] not in self.lay_excl)
-            if self.lay_row_order != pids:
-                for pid in pids:
-                    rows[pid].pack_forget()
-                    rows[pid].pack(fill="x", pady=2)
-                self.lay_row_order = pids
-            self.lay_summary.config(text="%d window(s) found, %d process(es) without a window." % (len(self.lay_wins), orphans))
-            self.lay_list_fix()
-        except tk.TclError:
-            return
-        self.lay_draw()
-
-    def lay_reorder(self, newkeys):
-        # the grid cells now hold these windows in this order: the saved order changes only for these windows
-        if len(set(newkeys)) != len(newkeys):
-            return
-        old = [w["key"] for w in self.lay_acts]
-        moved = {k for i, k in enumerate(newkeys) if i >= len(old) or old[i] != k}
-        live = {w["key"] for w in self.lay_wins}
-        lst = [str(k) for k in (self.settings.get("layout_order") or [])]
-        lst = [k for k in lst if not k.startswith("pid:") or k in live]
-        for w in self.lay_wins:
-            if w["key"] not in lst:
-                lst.append(w["key"])
-        idxs = sorted(lst.index(k) for k in newkeys)
-        for i, k in zip(idxs, newkeys):
-            lst[i] = k
-        self.settings["layout_order"] = lst
-        save_settings(self.settings)
-        rank = {k: n for n, k in enumerate(lst)}
-        self.lay_wins.sort(key=lambda w: (rank.get(w["key"], 10 ** 6), w["pid"]))
-        self.lay_got_windows((self.lay_wins, self.lay_orph))
-        if moved and self.settings["layout"].get("live_apply", True):
-            self.bg(lambda: self.lay_arrange_work(subset=moved, keep_min=True), self.lay_arranged)
-
-    def lay_drag_start(self, e):
-        self.lay_drag = None
-        for i, w in enumerate(self.lay_acts):
-            r = self.lay_pos.get(w["key"])
-            if r and r[0] <= e.x <= r[2] and r[1] <= e.y <= r[3]:
-                self.lay_drag = {"key": w["key"], "src": i, "prov": list(range(len(self.lay_acts))),
-                                 "dx": e.x - (r[0] + r[2]) / 2.0, "dy": e.y - (r[1] + r[3]) / 2.0, "moved": False}
-                self.lay_cv.configure(cursor="fleur")
-                self.lay_paint()          # the cell is drawn lifted (bigger, with a shadow)
-                return
-
-    def lay_drag_move(self, e):
-        d = self.lay_drag
-        if not d or d["key"] not in self.lay_pos:
-            return
-        d["moved"] = True
-        x1, y1, x2, y2 = self.lay_pos[d["key"]]
-        hw, hh = (x2 - x1) / 2.0, (y2 - y1) / 2.0
-        cx, cy = e.x - d["dx"], e.y - d["dy"]
-        self.lay_pos[d["key"]] = (cx - hw, cy - hh, cx + hw, cy + hh)
-        if self.lay_slots:
-            best = min(range(len(self.lay_slots)), key=lambda i: (
-                (self.lay_slots[i][0] + self.lay_slots[i][2]) / 2.0 - e.x) ** 2 + (
-                (self.lay_slots[i][1] + self.lay_slots[i][3]) / 2.0 - e.y) ** 2)
-            if best != d["prov"].index(d["src"]):
-                d["prov"].remove(d["src"])
-                d["prov"].insert(best, d["src"])
-                self._lay_targets(d["prov"])
-                self.lay_animate()
-        self.lay_paint()
-
-    def lay_drag_end(self, e):
-        d, self.lay_drag = self.lay_drag, None
-        try:
-            self.lay_cv.configure(cursor="")
-        except tk.TclError:
-            return
-        if not d:
-            return
-        n = len(self.lay_acts)
-        if d["moved"] and d["prov"] != list(range(n)) and len(d["prov"]) == n:
-            self.lay_reorder([self.lay_acts[wi]["key"] for wi in d["prov"]])
-        else:
-            self._lay_targets(list(range(n)))
-        self.lay_animate()
-
-    def lay_watch_loop(self):
-        # while the Layout tab is open, notice moved / resized / closed / new windows within half a second
-        sig = None
-        while not self.stopping:
-            time.sleep(0.5)
-            if self.current_tab != "layout" or not hasattr(self, "lay_tree") or getattr(self, "lay_drag", None):
-                sig = None
-                continue
-            try:
-                wins, orph = self.lay_gather()
-                cur = (tuple((w["hwnd"], w["pid"], w["iconic"], w["rect"], w["key"]) for w in wins), orph)
-                if cur != sig:
-                    sig = cur
-                    self.q.put(lambda r=(wins, orph): self.lay_got_windows(r))
-            except Exception:
-                pass
-
-    def lay_toggle_pid(self, pid):
-        self.lay_excl.symmetric_difference_update({pid})
-        self.lay_got_windows((self.lay_wins, self.lay_orph))
-
-    def lay_active(self):
-        return [w for w in self.lay_wins if w["pid"] not in self.lay_excl]
-
-    # --- preview
-    def lay_update_note(self):
-        cfg = self.settings["layout"]
-        if cfg["bypass_min"]:
-            txt = "Windows can be resized freely: Roblox's minimum size is bypassed (measured when you arrange)."
-        elif self.lay_min:
-            txt = "Roblox does not go below %d \u00d7 %d; smaller cells are made bigger (press Re-measure to check again)." % self.lay_min
-        else:
-            txt = "Roblox keeps a minimum window size. Turn on the bypass to go smaller (Re-measure shows the limit)."
-        try:
-            if cfg["size_mode"] == "custom":
-                l, t, r, b = self.lay_cur_mon()["rect" if cfg["full_monitor"] else "work"]
-                if cfg["w"] > r - l - 2 * cfg["margin"] or cfg["h"] > b - t - 2 * cfg["margin"]:
-                    txt += "\nThe custom size is bigger than the free screen area: windows will stick out."
-        except (AttributeError, IndexError, KeyError, tk.TclError):
-            pass
-        try:
-            self.lay_note.config(text=txt)
-        except tk.TclError:
-            pass
-
-    @staticmethod
-    def _fit_text(font, text, maxw):
-        if font.measure(text) <= maxw:
-            return text
-        while text and font.measure(text + "\u2026") > maxw:
-            text = text[:-1]
-        return text + "\u2026" if text else ""
-
-    def _lay_targets(self, seq):
-        # seq[k] = index (in lay_acts) of the window that sits in grid slot k
-        self.lay_tgt, self.lay_num = {}, {}
-        for k, wi in enumerate(seq):
-            if k < len(self.lay_slots) and wi < len(self.lay_acts):
-                key = self.lay_acts[wi]["key"]
-                self.lay_tgt[key] = self.lay_slots[k]
-                self.lay_num[key] = k + 1
-
-    def lay_draw(self):
-        # recomputes the grid slots; the cells then glide to their slots
-        try:
-            cv = self.lay_cv
-            cw, chh = cv.winfo_width(), cv.winfo_height()
-        except (AttributeError, tk.TclError):
-            return
-        if cw < 60:
-            return
+def lay_grid_rects(self):
+    # the real cell grid for the current size settings: bigger windows -> fewer, larger cells
+    try:
         cfg, mon = self.settings["layout"], self.lay_cur_mon()
+        gx1, gy1, gx2, gy2 = self.lay_geo
         ml, mt, mr, mb = mon["rect"]
-        mw, mh = mr - ml, mb - mt
-        s = min((cw - 24) / float(mw), (chh - 24) / float(mh))
-        ox, oy = (cw - mw * s) / 2.0, (chh - mh * s) / 2.0
-        self.lay_geo = (ox, oy, ox + mw * s, oy + mh * s)
-        wins = self.lay_active()
-        self.lay_acts = wins
-        slots = []
-        for (x, y, w, h) in compute_layout(len(wins), mon["rect"] if cfg["full_monitor"] else mon["work"], cfg):
-            x1, y1 = ox + (x - ml) * s, oy + (y - mt) * s
-            slots.append((x1, y1, x1 + w * s, y1 + h * s))
-        self.lay_slots = slots
-        d = self.lay_drag
-        if d and len(d["prov"]) != len(wins):
-            d = self.lay_drag = None
-        self._lay_targets(d["prov"] if d else list(range(len(wins))))
-        for k in list(self.lay_pos):
-            if k not in self.lay_tgt:
-                del self.lay_pos[k]
-        for k, r in self.lay_tgt.items():
-            self.lay_pos.setdefault(k, r)          # a new window appears in place, the others glide
-        lab = self.lay_mon_labels()
-        self.lay_caption.config(text="%d window(s) in the grid  -  %s" % (
-            len(wins), lab[min(cfg["monitor"], len(lab) - 1)]))
-        self.lay_paint()
-        self.lay_animate()
+        s = (gx2 - gx1) / float(max(1, mr - ml))
+        l, t, r, b = mon["rect"] if cfg["full_monitor"] else mon["work"]
+        m, gap = cfg["margin"], cfg["gap"]
+        l, t, r, b = l + m, t + m, r - m, b - m
+        aw, ah = max(1, r - l), max(1, b - t)
+        n = len(self.lay_acts)
+        if cfg["size_mode"] == "custom":
+            w, h = max(1, cfg["w"]), max(1, cfg["h"])
+            cols = cfg["cols"] or max(1, (aw + gap) // (w + gap))
+            rows = max(1, (ah + gap) // (h + gap))
+        else:
+            cols = cfg["cols"] or (auto_cols(n, aw, ah, gap) if n else 2)
+            cols = max(1, min(cols, n) if n else cols)
+            rows = -(-n // cols) if n else 2
+            w, h = (aw - gap * (cols - 1)) / float(cols), (ah - gap * (rows - 1)) / float(rows)
+        out = []
+        for rr in range(int(min(rows, 40))):
+            for cc in range(int(min(cols, 40))):
+                x, y = l + cc * (w + gap), t + rr * (h + gap)
+                if x >= r or y >= b:
+                    continue
+                out.append((gx1 + (x - ml) * s, gy1 + (y - mt) * s,
+                            gx1 + (min(x + w, r) - ml) * s, gy1 + (min(y + h, b) - mt) * s))
+        return out
+    except (KeyError, IndexError, AttributeError, ZeroDivisionError):
+        return []
 
-    def lay_animate(self):
-        if self.lay_anim_job is None:
-            self.lay_anim_job = self.root.after(16, self._lay_tick)
 
-    def _lay_tick(self):
-        self.lay_anim_job = None
-        d = self.lay_drag
+# ---- custom FastFlags (a JSON text box in the Preferences tab)
+def parse_flag_value(text):
+    t = str(text).strip()
+    if t.lower() == "true":
+        return True
+    if t.lower() == "false":
+        return False
+    try:
+        return int(t)
+    except ValueError:
+        return t
+
+
+def flag_text(v):
+    return ("True" if v else "False") if isinstance(v, bool) else str(v)
+
+
+def flags_clean(data):
+    # {name: value} from the user -> (valid flags, number of skipped entries)
+    out, bad = {}, 0
+    for k, v in data.items():
+        k = str(k).strip()
+        if not re.fullmatch(r"[A-Za-z0-9_]+", k) or isinstance(v, (dict, list)) or v is None:
+            bad += 1
+            continue
+        if isinstance(v, float):
+            v = str(v)
+        if isinstance(v, str):
+            v = parse_flag_value(v)
+        out[k] = v
+    return out, bad
+
+
+def launch_prio_flags(self, prio):
+    # priority class given to the client at creation: works even when Windows refuses changes afterwards
+    pc = self.settings.get("perf") or {}
+    flag = 0
+    if pc.get("eff_on"):
+        flag = PRIO_CLASS[PRIORITIES.get(pc.get("eff_prio", "Idle"), "Idle")]
+    if pc.get("thr_on") and pc.get("thr_idle"):
+        flag = PRIO_CLASS["Idle"]
+    if not flag and prio:
+        flag = PRIO_CLASS.get(PRIORITIES.get(prio, "Normal"), 0)
+    return flag if flag in (0x40, 0x4000, 0x8000) else 0
+
+
+
+UPDATE_REPO = "Fishka132312/Roblox-Account-Manager"
+
+
+UPDATE_JSON_URL = "https://raw.githubusercontent.com/%s/main/installer/updater.json" % UPDATE_REPO
+
+
+UPDATE_EXE_URL = "https://github.com/%s/raw/main/installer/AccountManager.exe" % UPDATE_REPO
+
+
+UPDATE_CHECK_EVERY = 60    # seconds between checks while the app is open
+
+
+def file_sha256(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def version_tuple(v):
+    return tuple(int(n) for n in re.findall(r"\d+", str(v)))
+
+
+def fetch_update_info():
+    r = requests.get(UPDATE_JSON_URL, timeout=15)
+    r.raise_for_status()
+    info = r.json()
+    if not info.get("exe_sha256"):
+        raise ValueError("updater.json has no exe_sha256")
+    return info
+
+
+def download_update(sha256, dest, progress):
+    r = requests.get(UPDATE_EXE_URL, stream=True, timeout=(10, 60))
+    r.raise_for_status()
+    total, done, last = int(r.headers.get("content-length") or 0), 0, -1
+    h = hashlib.sha256()
+    with open(dest, "wb") as f:
+        for chunk in r.iter_content(1 << 18):
+            f.write(chunk)
+            h.update(chunk)
+            done += len(chunk)
+            pct = done * 100 // total if total else 0
+            if pct != last:
+                last = pct
+                progress(pct)
+    if h.hexdigest() != sha256:
+        raise ValueError("The downloaded file does not match updater.json. Try again in a few minutes.")
+
+
+def swap_exe(exe, new):
+    # Windows lets a running exe be renamed, but not overwritten
+    old = "%s.%d.old" % (exe, int(time.time()))
+    os.replace(exe, old)
+    try:
+        os.replace(new, exe)
+    except OSError:
+        os.replace(old, exe)
+        raise
+
+
+def remove_old_exes():
+    if not getattr(sys, "frozen", False):
+        return
+    for path in glob.glob(glob.escape(sys.executable) + ".*.old"):
+        try:
+            os.remove(path)
+        except OSError:
+            pass    # still in use, removed at a later start
+
+
+def pick_free_cells(area, cfg, busy, count):
+    # custom size: cells for `count` windows, least covered by the `busy` rects (x, y, w, h) first
+    l, t, r, b = area
+    m, gap = cfg["margin"], cfg["gap"]
+    aw, ah = max(1, r - l - 2 * m), max(1, b - t - 2 * m)
+    w, h = max(1, cfg["w"]), max(1, cfg["h"])
+    cols = cfg["cols"] or max(1, (aw + gap) // (w + gap))
+    rows = max(1, (ah + gap) // (h + gap))
+    cells = compute_layout(cols * rows, area, cfg)
+    busy, out = list(busy), []
+    for _ in range(count):
+        best, best_cov = None, None
+        for c in cells:
+            if c in out:
+                continue
+            area_c = float(max(1, c[2] * c[3]))
+            cov = 0.0
+            for bx, by, bw, bh in busy:
+                ix = min(c[0] + c[2], bx + bw) - max(c[0], bx)
+                iy = min(c[1] + c[3], by + bh) - max(c[1], by)
+                if ix > 0 and iy > 0:
+                    cov += ix * iy / area_c
+            if best_cov is None or cov < best_cov - 1e-9:
+                best, best_cov = c, cov
+        if best is None:
+            best = cells[len(out) % len(cells)]
+        out.append(best)
+        busy.append(best)
+    return out
+
+
+# ===================== interface =====================
+
+STYLE = """
+QWidget { color: #e9ecf3; font: 9pt "Segoe UI"; }
+QLabel, QCheckBox, QRadioButton { background: transparent; }
+QPushButton { background: #22262f; border: 1px solid #3b404c; border-radius: 10px; padding: 7px 14px; }
+QPushButton:hover { border-color: #5b8cff; }
+QPushButton:pressed { background: #0f1218; padding: 8px 14px 6px 14px; }
+QPushButton#accent { background: #4e78db; border-color: #7ea5ff; color: #ffffff; font-weight: bold; }
+QPushButton#accent:hover { background: #6b91f0; }
+QPushButton#danger { background: #35202a; border-color: #762f37; color: #f07a82; }
+QPushButton#danger:hover { background: #2a1519; border-color: #e5484d; }
+QCheckBox::indicator, QRadioButton::indicator { width: 14px; height: 14px; background: #11141b; border: 1px solid #596176; }
+QCheckBox::indicator { border-radius: 4px; }
+QRadioButton::indicator { border-radius: 8px; }
+QCheckBox::indicator:checked, QRadioButton::indicator:checked { background: #5b8cff; border-color: #a9c0ff; }
+QMenu { background: #171b24; border: 1px solid #262c39; padding: 4px; }
+QMenu::item { padding: 6px 22px; }
+QMenu::item:selected { background: #5b8cff; color: #ffffff; }
+QLineEdit, QComboBox, QPlainTextEdit { background: #11141b; border: 1px solid #262c39; border-radius: 8px; padding: 6px; }
+QListWidget { background: #11141b; border: 1px solid #262c39; border-radius: 12px; padding: 6px; outline: 0; }
+QListWidget::item { border: none; }
+QTabWidget::pane { border: none; }
+QTabBar::tab { background: transparent; color: #8a91a6; padding: 6px 5px; border: 1px solid transparent; border-radius: 12px; margin: 0 1px 10px 0; }
+QTabBar QToolButton { background: #22262f; border: 1px solid #3b404c; }
+QTabBar::tab:hover { background: #1f222a; color: #e9ecf3; }
+QTabBar::tab:selected { color: #ffffff; background: #24314f; border-color: #35508a; border-bottom: 2px solid #5b8cff; }
+QTableWidget, QHeaderView::section, QSpinBox { background: #11141b; border: 1px solid #262c39; padding: 4px; }
+QTableWidget::item:selected { background: #1f2840; }
+QLabel#stat { background: #171b24; border: 1px solid #262c39; border-radius: 12px; padding: 6px 12px; }
+QFrame#tile { background: #171b24; border: 1px solid #262c39; border-radius: 12px; }
+QFrame#tile QLabel { background: transparent; border: none; }
+QPushButton#range { background: transparent; border: 1px solid transparent; color: #8a91a6; padding: 3px 10px; }
+QPushButton#range:hover { background: #1f222a; color: #e9ecf3; border-color: transparent; }
+QPushButton#range:checked { background: #24314f; border-color: #35508a; color: #ffffff; }
+QFrame#card { background: #171b24; border: 1px solid #262c39; border-radius: 14px; }
+QScrollBar:vertical { background: transparent; width: 8px; }
+QScrollBar::handle:vertical { background: #262c39; border-radius: 4px; min-height: 30px; }
+QScrollBar::add-line, QScrollBar::sub-line { height: 0; width: 0; }
+QScrollBar:horizontal { background: transparent; height: 8px; }
+QScrollBar::handle:horizontal { background: #262c39; border-radius: 4px; min-width: 30px; }
+QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
+QLineEdit:hover, QComboBox:hover, QSpinBox:hover { border-color: #3a4256; }
+QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QPlainTextEdit:focus { border-color: #5b8cff; }
+QSpinBox { border-radius: 8px; min-height: 22px; }
+QComboBox::drop-down { subcontrol-origin: padding; subcontrol-position: center right; width: 28px; border: none; background: transparent; }
+QComboBox::down-arrow { width: 10px; height: 10px; }
+QComboBox QAbstractItemView { background: #171b24; border: 1px solid #262c39; selection-background-color: #5b8cff; outline: 0; }
+QCheckBox::indicator:hover, QRadioButton::indicator:hover { border-color: #5b8cff; }
+QPushButton:disabled { color: #596176; }
+QCheckBox:disabled, QRadioButton:disabled, QSpinBox:disabled { color: #596176; }
+QCheckBox::indicator:disabled { background: #171b24; border-color: #262c39; }
+QCheckBox::indicator:checked:disabled { background: #3a4256; border-color: #4a5266; }
+QProgressBar { background: #11141b; border: none; border-radius: 5px; }
+QProgressBar::chunk { background: #5b8cff; border-radius: 5px; }
+QWidget#root { background: #0b0d12; }
+QDialog, QScrollArea, QScrollArea > QWidget > QWidget, QTabWidget > QStackedWidget > QWidget { background: #11141b; }
+QFrame#panel { background: #11141b; border: 1px solid #262c39; border-radius: 16px; }
+QFrame#statcard { background: #171b24; border: 1px solid #262c39; border-radius: 14px; }
+QFrame#statcard QLabel { background: transparent; border: none; }
+QFrame#statcard QLabel#chip { background: #212b42; border: 1px solid #2f4068; border-radius: 10px; }
+QLabel#chip { border-radius: 10px; background: #212b42; border: 1px solid #2f4068; color: #a9c0ff; font: bold 11pt "Segoe UI"; }
+QLabel#logo { border-radius: 12px; background: #4e78db; border: 1px solid #84a8ff; color: #ffffff; font: bold 14pt "Segoe UI"; }
+QWidget#panel QListWidget { background: #171b24; border: 1px solid #262c39; border-radius: 14px; padding: 8px; }
+QWidget#panel QListWidget#accounts { background: transparent; border: none; padding: 0; }
+QWidget#panel QLineEdit, QWidget#panel QComboBox, QWidget#panel QSpinBox { background: #101219; }
+QWidget#panel QPlainTextEdit#log { background: #07080c; color: #dde1ee; font: 9pt "Consolas"; border-radius: 14px; padding: 8px; }
+QToolTip { background: #171b24; color: #e9ecf3; border: 1px solid #5b8cff; padding: 6px; }
+QLabel#hint { color: #8a91a6; font-size: 9pt; padding: 0 0 6px 22px; }
+QPushButton { padding: 4px 13px; min-height: 15px; border-radius: 12px; }
+QPushButton:pressed { padding: 5px 13px 3px 13px; }
+QRadioButton { font-weight: bold; }
+QRadioButton::indicator:checked { width: 8px; height: 8px; border: 4px solid #24314f; border-radius: 8px; background: #5b8cff; }
+QLabel#title { font: 17pt "Segoe UI Semibold"; }
+QLabel#section { font-weight: bold; color: #a9c0ff; border-left: 3px solid #5b8cff; padding-left: 8px; }
+QLabel#dim { color: #8a91a6; font-size: 8pt; }
+QLabel#subtitle { color: #8a91a6; }
+QLabel#sectiontext { font: 10pt "Segoe UI Semibold"; }
+QLabel#info { border: 1px solid #8a91a6; border-radius: 8px; color: #8a91a6; font: bold 8pt "Segoe UI"; }
+QSplitter::handle { background: transparent; }
+QTabBar::tab { padding: 4px 11px; border-radius: 8px; margin: 0 6px 10px 0; }
+QPushButton { border-radius: 11px; }
+QScrollBar:vertical { width: 12px; }
+QScrollBar::handle:vertical { background: #343844; border-radius: 2px; }
+QSpinBox { padding: 2px 6px; padding-right: 20px; }
+QSpinBox::up-button, QSpinBox::down-button { subcontrol-origin: border; width: 18px; border: none; background: #22262f; }
+QSpinBox::up-button { subcontrol-position: top right; border-top-right-radius: 7px; }
+QSpinBox::down-button { subcontrol-position: bottom right; border-bottom-right-radius: 7px; }
+QSpinBox::up-arrow, QSpinBox::down-arrow { width: 8px; height: 8px; }
+"""
+
+def check_mark():
+    # white tick drawn once into a temp file: a style sheet can only take an image from a path
+    path = os.path.join(tempfile.gettempdir(), "am_check.png")
+    img = QImage(14, 14, QImage.Format_ARGB32)
+    img.fill(Qt.transparent)
+    p = QPainter(img)
+    p.setRenderHint(QPainter.Antialiasing)
+    p.setPen(QPen(QColor("#ffffff"), 2, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+    p.drawPolyline([QPointF(3, 7.2), QPointF(6, 10), QPointF(11, 4.2)])
+    p.end()
+    img.save(path)
+    return path.replace("\\", "/")
+
+
+def arrow_mark(up=False):
+    path = os.path.join(tempfile.gettempdir(), "am_arrow_up.png" if up else "am_arrow.png")
+    img = QImage(10, 10, QImage.Format_ARGB32)
+    img.fill(Qt.transparent)
+    p = QPainter(img)
+    p.setRenderHint(QPainter.Antialiasing)
+    p.setPen(QPen(QColor("#8a91a6"), 1.6, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+    a, b = (6.8, 3.2) if up else (3.2, 6.8)
+    p.drawPolyline([QPointF(1.5, a), QPointF(5, b), QPointF(8.5, a)])
+    p.end()
+    img.save(path)
+    return path.replace("\\", "/")
+
+
+def theme(a):
+    s = STYLE + 'QSpinBox::up-arrow { image: url("%s"); } QSpinBox::down-arrow { image: url("%s"); }' % (
+        arrow_mark(True), arrow_mark()) + 'QComboBox::down-arrow { image: url("%s"); }' % arrow_mark() + 'QCheckBox::indicator:checked { image: url("%s"); }' % check_mark()
+    for old, new in (("#4e78db", mix(a, "#000000", 0.14)), ("#7ea5ff", mix(a, "#ffffff", 0.22)),
+                     ("#84a8ff", mix(a, "#ffffff", 0.25)), ("#a9c0ff", mix(a, "#ffffff", 0.45)),
+                     ("#24314f", mix("#171b24", a, 0.20)), ("#35508a", mix("#171b24", a, 0.45)),
+                     ("#212b42", mix("#171b24", a, 0.14)), ("#2f4068", mix("#171b24", a, 0.30)),
+                     ("#5b8cff", a)):
+        s = s.replace(old, new)
+    return s
+
+
+class StatIcon(QLabel):    # the same shapes as draw_icon in the original
+    def __init__(self, kind):
+        super().__init__(objectName="chip")
+        self.kind = kind
+        self.setFixedSize(34, 34)
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        c = QColor(mix(accent_color(), "#ffffff", 0.45))
+        p.setPen(Qt.NoPen)
+        p.setBrush(c)
+        if self.kind == "run":
+            path = QPainterPath()
+            path.moveTo(13, 10); path.lineTo(13, 24); path.lineTo(25, 17)
+            p.drawPath(path)
+        elif self.kind == "cpu":
+            p.drawRect(15, 15, 4, 4)
+            p.setPen(QPen(c, 2))
+            p.setBrush(Qt.NoBrush)
+            p.drawRect(11, 11, 12, 12)
+            for v in (14, 20):
+                for line in ((v, 7, v, 10), (v, 24, v, 27), (7, v, 10, v), (24, v, 27, v)):
+                    p.drawLine(*line)
+        else:
+            for x, top in ((10, 19), (15, 14), (20, 9)):
+                p.drawRoundedRect(x, top, 4, 25 - top, 1, 1)
+
+
+# Explanations shown under checkboxes that have no tooltip of their own
+HINTS = {
+    "Ask for administrator rights when the app starts": "One Windows prompt at start instead of prompts later.",
+    "Keep multi-instance active after this app is closed": "A small hidden process keeps multi-instance working.",
+    "Close the account's old window before launching": "Never runs the same account twice.",
+    "Refresh cookie before launching (signs out other devices)": "Gets a fresh login cookie before each launch.",
+    "Show online / in-game status": "Colored status for every account.",
+    "Check all saved logins when the app starts": "Tells you which accounts Roblox signed out.",
+    "Relaunch if it left the game (needs auto relaunch)": "Catches windows that stay open after a disconnect.",
+    "Stop after several failed relaunches": "Stops relaunching an account that keeps dying.",
+    "Block your input while Anti-AFK works": "Keyboard and mouse are locked for that short moment.",
+    "Close button hides to tray": "The app keeps running next to the clock.",
+    "Anti-AFK": "Prevents the 20 minute idle kick.",
+    "Trim running programs (working sets)": "Programs give back memory they are not using.",
+    "Apply automatically after launch": "New clients get the selected priority.",
+    "Keep all Roblox clients light": "Also covers clients started later.",
+    "Start without sound": "Restart running clients to apply.",
+    "Remove grass": "No grass in games that have it.",
+    "Plain grey sky": "Replaces the sky with a flat grey one.",
+}
+
+# Accent color cached here: delegates must not read the settings file on every repaint
+LOOK = {}
+
+
+def accent_color():
+    if "accent" not in LOOK:
+        LOOK["accent"] = load_settings().get("accent", "#5b8cff")
+    return LOOK["accent"]
+
+
+def add_hints(root):
+    def place(layout, box, label):
+        for i in range(layout.count()):
+            item = layout.itemAt(i)
+            if item.widget() is box:
+                if isinstance(layout, QFormLayout):
+                    row, _role = layout.getWidgetPosition(box)
+                    layout.insertRow(row + 1, label)
+                    return True
+                if isinstance(layout, QVBoxLayout):
+                    layout.insertWidget(i + 1, label)
+                    return True
+                return False
+            if item.layout() and place(item.layout(), box, label):
+                return True
+        return False
+
+    for box in root.findChildren(QCheckBox):
+        hint = box.toolTip() or HINTS.get(box.text())
+        parent = box.parentWidget()
+        if not hint or parent is None or parent.layout() is None:
+            continue
+        label = QLabel(hint, wordWrap=True)
+        label.setObjectName("hint")
+        if not place(parent.layout(), box, label):
+            label.deleteLater()
+
+
+
+def compact(root):
+    # buttons, dropdowns and fields keep their own width instead of stretching across the tab
+    for layout in root.findChildren(QLayout):
+        if isinstance(layout, QFormLayout):
+            layout.setFieldGrowthPolicy(QFormLayout.FieldsStayAtSizeHint)
+        found = spring = False
+        for i in range(layout.count()):
+            item = layout.itemAt(i)
+            w = item.widget()
+            if item.spacerItem() and item.expandingDirections() & Qt.Horizontal:
+                spring = True
+            if not isinstance(w, (QPushButton, QComboBox, QLineEdit, QSpinBox)):
+                continue
+            found = True
+            if w.maximumWidth() == 16777215:    # widgets with their own width limit stay as they are
+                if isinstance(w, (QComboBox, QLineEdit)):
+                    w.setFixedWidth(300)
+                else:
+                    w.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+            if isinstance(layout, QHBoxLayout):
+                layout.setStretch(i, 0)
+            layout.setAlignment(w, Qt.AlignLeft | Qt.AlignVCenter)
+        if isinstance(layout, QHBoxLayout) and found and not spring:
+            layout.addStretch(1)
+
+
+SUBTITLES = {
+    "Monitor": "Every Roblox window this app sees, live - CPU and memory over time, with a preview and quick controls.",
+    "Presets": "Save your whole setup - accounts, games, window layout and settings - and start it again with one click.",
+    "Performance": "Keep many Roblox clients light: memory, frame rate, graphics and priority.",
+    "Webhook": "Send what happens to a Discord channel and, if you want, control the manager from there.",
+    "Settings": "",
+    "Help": "How everything in Account Manager works.",
+}
+
+
+def section_widget(text):
+    box = QWidget()
+    line = QHBoxLayout(box)
+    line.setContentsMargins(2, 14, 6, 6)
+    line.setSpacing(8)
+    mark = QFrame()
+    mark.setFixedSize(6, 6)
+    mark.setStyleSheet("background: %s" % accent_color())
+    rule = QFrame()
+    rule.setFixedHeight(1)
+    rule.setStyleSheet("background: #262c39")
+    line.addWidget(mark, 0, Qt.AlignVCenter)
+    line.addWidget(QLabel(text, objectName="sectiontext"))
+    line.addWidget(rule, 1, Qt.AlignVCenter)
+    return box
+
+
+def make_sections(page):
+    for label in page.findChildren(QLabel):
+        match = re.fullmatch(r"<b style='color:#a9c0ff'>(.*)</b>", label.text())
+        if not match and label.objectName() != "section":
+            continue
+        parent = label.parentWidget()
+        if parent.layout() is None:
+            continue
+        title = match.group(1) if match else label.text()
+        if parent.layout().replaceWidget(label, section_widget(title)) is not None:
+            label.hide()
+            label.deleteLater()
+
+
+def join_button_rows(page):
+    # consecutive single buttons of a form become one horizontal row
+    form = page.layout()
+    if not isinstance(form, QFormLayout):
+        return
+    row = 0
+    while row < form.rowCount():
+        run = []
+        while row + len(run) < form.rowCount():
+            item = form.itemAt(row + len(run), QFormLayout.SpanningRole)
+            if item is None or not isinstance(item.widget(), QPushButton):
+                break
+            run.append(item.widget())
+        if len(run) > 1:
+            holder = QWidget()
+            line = QHBoxLayout(holder)
+            line.setContentsMargins(0, 2, 0, 2)
+            line.setSpacing(16)
+            for button in run:
+                form.takeRow(row)
+                line.addWidget(button)
+            line.addStretch(1)
+            form.insertRow(row, holder)
+        row += 1
+
+
+def add_info_icons(page):
+    for box in page.findChildren(QCheckBox):
+        tip = box.toolTip() or HINTS.get(box.text())
+        parent = box.parentWidget()
+        if not tip or parent.layout() is None:
+            continue
+        holder = QWidget()
+        if parent.layout().replaceWidget(box, holder) is None:
+            holder.deleteLater()
+            continue
+        line = QHBoxLayout(holder)
+        line.setContentsMargins(0, 0, 0, 0)
+        line.setSpacing(10)
+        icon = QLabel("i", objectName="info", alignment=Qt.AlignCenter)
+        icon.setFixedSize(16, 16)
+        icon.setToolTip(tip)
+        line.addWidget(box)
+        line.addWidget(icon)
+        line.addStretch(1)
+
+
+def page_header(title, subtitle):
+    head = QWidget()
+    col = QVBoxLayout(head)
+    col.setContentsMargins(10, 6, 10, 0)
+    col.addWidget(QLabel(title, objectName="title"))
+    bar = QFrame()
+    bar.setFixedSize(36, 3)
+    bar.setStyleSheet("background: %s; border-radius: 1px" % accent_color())
+    col.addWidget(bar)
+    if subtitle:
+        col.addWidget(QLabel(subtitle, objectName="subtitle", wordWrap=True))
+    return head
+
+
+def decorate(tabs):
+    for i in range(tabs.count()):
+        scroll, name = tabs.widget(i), tabs.tabText(i)
+        page = scroll.widget() if isinstance(scroll, QScrollArea) else None
+        if page is None:
+            continue
+        join_button_rows(page)
+        make_sections(page)
+        add_info_icons(page)
+        if name not in SUBTITLES:
+            continue
+        if name == "Help":
+            for label in page.findChildren(QLabel):
+                if label.textFormat() == Qt.PlainText:
+                    label.setMaximumWidth(660)
+        if name == "Monitor":
+            for label in page.findChildren(QLabel):
+                if label.text().startswith("Every Roblox window"):
+                    label.hide()
+        box = QWidget()
+        col = QVBoxLayout(box)
+        col.setContentsMargins(0, 0, 0, 0)
+        tabs.removeTab(i)
+        col.addWidget(page_header(name, SUBTITLES[name]))
+        col.addWidget(scroll, 1)
+        scroll.show()
+        tabs.insertTab(i, box, name)
+
+
+class WheelGuard(QObject):
+    # the wheel scrolls the page and never changes a number or a dropdown under the mouse
+    def eventFilter(self, obj, event):
+        if event.type() == QEvent.Wheel and isinstance(obj, (QAbstractSpinBox, QComboBox)):
+            event.ignore()
+            return True
+        return False
+
+
+class Bus(QObject):
+    run = Signal(object)    # background threads hand a function to the window thread
+
+
+class RowDelegate(QStyledItemDelegate):
+    COLORS = {"Online": "#6ea8ff", "In game": "#35c46f", "Running": "#35c46f", "In studio": "#a9c0ff",
+              "Invalid cookie": "#f07a82", "Offline": "#8a91a6"}
+
+    def sizeHint(self, option, index):
+        return QSize(200, am_row_height())
+
+    def paint(self, p, option, index):
+        p.save()
+        p.setRenderHint(QPainter.Antialiasing)
+        def blend(a, b, t):
+            return QColor(mix(a, b, t))
+        def box(r, radius, fill, edge=None):
+            p.setBrush(fill)
+            p.setPen(QPen(edge, 1) if edge else Qt.NoPen)
+            p.drawRoundedRect(r, radius, radius)
+        def text(x, cy, value, color, font, width):
+            p.setFont(font)
+            p.setPen(color)
+            value = p.fontMetrics().elidedText(value, Qt.ElideRight, max(0, int(width)))
+            p.drawText(QRect(int(x), int(cy) - 10, max(0, int(width)), 20), Qt.AlignVCenter, value)
+            return p.fontMetrics().horizontalAdvance(value)
+
+        r = option.rect
+        accent = accent_color()
+        sel = bool(option.state & QStyle.State_Selected)
+        hov = bool(option.state & QStyle.State_MouseOver)
+        card = r.adjusted(4, 6, -4, -7)
+        if sel:
+            box(r.adjusted(0, 0, 0, -2), 17, blend("#11141b", accent, 0.06))
+            box(r.adjusted(2, 2, -2, -4), 15, blend("#11141b", accent, 0.12))
+        else:
+            box(card.adjusted(1, 3, -1, 3), 13, blend("#11141b", "#000000", 0.5))
+        fill = mix("#171b24", accent, 0.10) if sel else mix("#171b24", "#ffffff", 0.04) if hov else "#171b24"
+        edge = QColor(accent) if sel else blend("#262c39", "#ffffff", 0.12) if hov else QColor("#262c39")
+        box(card, 13, QColor(fill), edge)
+        p.setPen(blend(fill, "#ffffff", 0.07))
+        p.drawLine(card.left() + 14, card.top() + 1, card.right() - 14, card.top() + 1)
+        if sel:
+            box(QRect(card.left() + 1, card.top() + 14, 4, card.height() - 28), 2, QColor(accent))
+
+        status = index.data(Qt.UserRole + 2) or ""
+        ring, ink, tint = {"Invalid cookie": ("#f07a82",) * 3, "Running": ("#35c46f",) * 3,
+                           "In game": ("#35c46f",) * 3, "In studio": ("#35c46f",) * 3,
+                           "Online": ("#6ea8ff",) * 3}.get(
+            status, ("#596176", "#a4abbd", "#8b92a6") if status else ("#262c39", "#8a91a6", "#8b92a6"))
+        mid = card.center().y() + 1
+        face = QRect(card.left() + 23, mid - 20, 40, 40)
+        icon = index.data(Qt.DecorationRole)
+        if icon:
+            clip = QPainterPath()
+            clip.addEllipse(face)
+            p.save()
+            p.setClipPath(clip)
+            icon.paint(p, face)
+            p.restore()
+        p.setBrush(Qt.NoBrush)
+        p.setPen(QPen(QColor(ring), 2))
+        p.drawEllipse(face.adjusted(-3, -3, 3, 3))
+
+        x = face.right() + 20
+        right = card.right() - 14
+        pill_left = right
+        small = QFont("Segoe UI", 8)
+        if status:
+            semi = QFont("Segoe UI Semibold", 8)
+            p.setFont(semi)
+            w = p.fontMetrics().horizontalAdvance(status) + 37
+            pill_left = right - w
+            box(QRect(pill_left, mid - 23, w, 23), 11.5, blend(fill, tint, 0.16), blend(fill, tint, 0.42))
+            p.setBrush(QColor(tint))
+            p.setPen(Qt.NoPen)
+            p.drawEllipse(pill_left + 12, mid - 15, 6, 6)
+            text(pill_left + 25, mid - 12, status, QColor(ink), semi, w - 25)
+        text(x, mid - 12, index.data(Qt.DisplayRole), QColor("#e9ecf3"), QFont("Segoe UI", 9, QFont.Bold),
+             pill_left - x - 16)
+        name, _, used = index.data(Qt.UserRole + 1).partition("   ")
+        used_w = text(x, mid + 11, name, QColor("#8a91a6"), small, right - x)
+        if used:
+            text(x + used_w + 10, mid + 11, used, blend("#8a91a6", fill, 0.4), small, right - x - used_w - 10)
+        p.restore()
+
+
+def am_row_height():
+    return 82
+
+
+class Chart(QFrame):
+    # vertical bars (labels + values) or horizontal bars (list of (name, seconds))
+    def __init__(self, title, subtitle, color, horizontal=False, label_every=None):
+        super().__init__(objectName="card")
+        self.title, self.subtitle, self.base = title, subtitle, color
+        self.horizontal, self.label_every = horizontal, label_every
+        self.labels, self.values, self.hi, self.hits = [], [], None, []
+        self.setMinimumHeight(240)
+        self.setMouseTracking(True)
+
+    @property
+    def color(self):
+        return QColor(accent_color() if self.base is None else self.base)
+
+    def set_data(self, labels, values, hi=None):
+        self.labels, self.values, self.hi = labels, values, hi
+        self.update()
+
+    def mouseMoveEvent(self, event):
+        self.setToolTip(next((text for rect, text in self.hits if rect.contains(event.position().toPoint())), ""))
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        self.hits = []
+        bold = QFont(self.font())
+        bold.setBold(True)
+        small = QFont(self.font())
+        small.setPointSize(8)
+        p.setFont(bold)
+        p.setPen(QColor("#e9ecf3"))
+        p.drawText(14, 24, self.title)
+        p.setFont(small)
+        p.setPen(QColor("#8a91a6"))
+        area = self.rect().adjusted(14, 32, -14, -10)
+        p.drawText(QRect(area.left(), area.top(), area.width(), 34), Qt.TextWordWrap, self.subtitle)
+        area.setTop(area.top() + 40)
+        if not any(self.values):
+            p.drawText(area, Qt.AlignCenter | Qt.TextWordWrap,
+                       "No data yet - it appears once an account is in a game.")
+        elif self.horizontal:
+            top = max(self.values) or 1
+            for i, (name, value) in enumerate(zip(self.labels[:7], self.values[:7])):
+                y = area.top() + i * 24
+                room = int(area.width() * 0.38)
+                p.setPen(QColor("#e9ecf3"))
+                p.drawText(QRect(area.left(), y, room, 20), Qt.AlignVCenter,
+                           p.fontMetrics().elidedText(name, Qt.ElideRight, room - 6))
+                length = max(3, int((area.width() - room - 60) * value / top))
+                p.setPen(Qt.NoPen)
+                p.setBrush(self.color)
+                p.drawRoundedRect(QRect(area.left() + room, y + 4, length, 12), 5, 5)
+                p.setPen(QColor("#8a91a6"))
+                p.drawText(QRect(area.left() + room + length + 6, y, 60, 20), Qt.AlignVCenter, fmt_dur(value))
+        else:
+            step, ymax = _nice_axis(max(self.values))
+            plot = area.adjusted(36, 4, 0, -18)
+            for k in range(int(ymax // step) + 1):
+                y = plot.bottom() - int(plot.height() * k * step / ymax)
+                p.setPen(QColor("#262c39"))
+                p.drawLine(plot.left(), y, plot.right(), y)
+                p.setPen(QColor("#8a91a6"))
+                p.drawText(QRect(area.left(), y - 8, 30, 16), Qt.AlignRight | Qt.AlignVCenter, fmt_axis(k * step))
+            count = len(self.values)
+            slot = plot.width() / count
+            every = self.label_every or max(1, int(count * 36 / max(plot.width(), 1)) + 1)
+            for i, (label, value) in enumerate(zip(self.labels, self.values)):
+                x = plot.left() + slot * i
+                height = int(plot.height() * value / ymax)
+                p.setPen(Qt.NoPen)
+                p.setBrush(QColor(mix(self.color.name(), "#ffffff", 0.35)) if i == self.hi else self.color)
+                if height:
+                    p.drawRoundedRect(QRect(int(x + slot * 0.16), plot.bottom() - height,
+                                            max(2, int(slot * 0.68)), height), 3, 3)
+                self.hits.append((QRect(int(x), plot.top(), int(slot) + 1, plot.height()),
+                                  "%s   %s" % (label, fmt_dur(value))))
+                if (i if self.label_every else count - 1 - i) % every == 0:
+                    p.setPen(QColor("#8a91a6"))
+                    p.drawText(QRect(int(x + slot / 2) - 24, plot.bottom() + 3, 48, 14), Qt.AlignCenter, label)
+
+
+class Spark(QWidget):
+    def __init__(self, color, kind):
+        super().__init__()
+        self.color, self.kind, self.values = QColor(color), kind, []
+        self.setFixedHeight(22)
+
+    def paintEvent(self, _event):
+        p = QPainter(self)
+        p.setPen(QColor("#262c39"))
+        p.setBrush(QColor("#11141b"))
+        p.drawRect(self.rect().adjusted(0, 0, -1, -1))
+        if len(self.values) < 2:
+            return
+        p.setRenderHint(QPainter.Antialiasing)
+        low, high = min(self.values), max(self.values)
+        if self.kind == "cpu":
+            low, high = 0.0, max(high * 1.2, 5.0)
+        else:
+            span, mid = max(high - low, 64.0), (high + low) / 2
+            low, high = mid - span / 2, mid + span / 2
+        step = (self.width() - 4) / (MON_HIST - 1)
+        path = QPainterPath()
+        for i, v in enumerate(self.values):
+            x = self.width() - 2 - (len(self.values) - 1 - i) * step
+            y = self.height() - 2 - (v - low) / (high - low) * (self.height() - 4)
+            path.lineTo(x, y) if i else path.moveTo(x, y)
+        p.setPen(QPen(self.color, 1.6))
+        p.drawPath(path)
+
+
+class MonCard(QFrame):
+    def __init__(self, window, pid):
+        super().__init__(objectName="card")
+        col = QVBoxLayout(self)
+        self.title, self.sub = QLabel(), QLabel()
+        self.preview = QLabel("waiting for window...", alignment=Qt.AlignCenter)
+        self.preview.setFixedHeight(MON_PREV_H)
+        self.preview.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+        self.preview.setStyleSheet("background: #0e1016; color: #8a91a6")
+        self.cpu, self.ram = QLabel(), QLabel()
+        self.cpu_line, self.ram_line = Spark("#3b82f6", "cpu"), Spark("#8b5cf6", "mem")
+        col.setContentsMargins(12, 12, 12, 10)
+        for w in (self.title, self.sub, self.preview):
+            w.setMinimumWidth(0)
+            col.addWidget(w)
+        self.sub.setWordWrap(True)
+        self.sub.setObjectName("subtitle")
+        for label, spark in ((self.cpu, self.cpu_line), (self.ram, self.ram_line)):
+            line = QHBoxLayout()
+            label.setFixedWidth(90)
+            line.addWidget(label)
+            line.addWidget(spark, 1)
+            col.addLayout(line)
+        buttons = QHBoxLayout()
+        for i, (text, slot) in enumerate((("Size", window.resize_client), ("Focus", window.focus_client),
+                                          ("Min", window.minimize_client), ("Close", window.close_client))):
+            b = QPushButton(text, objectName="danger" if text == "Close" else "")
+            b.clicked.connect(lambda _=False, f=slot: f(pid))
+            buttons.addStretch(1)
+            buttons.addWidget(b)
+        buttons.addStretch(1)
+        col.addLayout(buttons)
+        compact(self)
+
+
+TILE_ROLE = Qt.UserRole        # the game / server dict (picked item data)
+PIX_ROLE = Qt.UserRole + 1     # rounded QPixmap of the icon, or None while it loads
+LETTER_ROLE = Qt.UserRole + 2  # first letter shown instead of a missing icon
+
+
+def round_pixmap(source, size, radius, dpr=1.0):
+    # square copy of source with rounded corners (radius >= size / 2 makes a circle)
+    px = max(1, int(size * dpr))
+    scaled = source.scaled(px, px, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)
+    scaled = scaled.copy((scaled.width() - px) // 2, (scaled.height() - px) // 2, px, px)
+    out = QPixmap(px, px)
+    out.fill(Qt.transparent)
+    p = QPainter(out)
+    p.setRenderHint(QPainter.Antialiasing)
+    p.setBrush(QBrush(scaled))
+    p.setPen(Qt.NoPen)
+    p.drawRoundedRect(QRectF(0, 0, px, px), radius * dpr, radius * dpr)
+    p.end()
+    out.setDevicePixelRatio(dpr)
+    return out
+
+
+def tile_pixmap(data, size, radius, widget):
+    source = QPixmap()
+    if not source.loadFromData(data):
+        return None
+    return round_pixmap(source, size, radius, widget.devicePixelRatioF())
+
+
+def wrap_lines(text, fm, maxw, maxlines=2):
+    lines, cur = [], ""
+    for word in text.split():
+        joined = (cur + " " + word).strip()
+        if fm.horizontalAdvance(joined) <= maxw:
+            cur = joined
+        else:
+            if cur:
+                lines.append(cur)
+            cur = word
+    lines.append(cur)
+    cut = len(lines) > maxlines
+    lines = lines[:maxlines]
+    for i, line in enumerate(lines):
+        if (cut and i == len(lines) - 1) or fm.horizontalAdvance(line) > maxw:
+            while line and fm.horizontalAdvance(line + "\u2026") > maxw:
+                line = line[:-1]
+            lines[i] = line + "\u2026"
+    return lines
+
+
+class TileDelegate(QStyledItemDelegate):
+    # one result card (game or server); the card sits in the middle of its grid cell
+    CARD = QSize(170, 252)
+    ICON = 150
+
+    def __init__(self, view):
+        super().__init__(view)
+        self.view = view
+        self.bold = QFont("Segoe UI", 9, QFont.Bold)
+        self.small = QFont("Segoe UI", 8)
+
+    def sizeHint(self, option, index):
+        return self.view.gridSize()
+
+    def frame(self, p, option):
+        accent = accent_color()
+        sel = bool(option.state & QStyle.State_Selected)
+        hov = bool(option.state & QStyle.State_MouseOver)
+        card = QRect(QPoint(0, 0), self.CARD)
+        card.moveCenter(option.rect.center())
+        fill = mix("#171b24", accent, 0.14) if sel else mix("#171b24", "#ffffff", 0.05) if hov else "#171b24"
+        edge = accent if sel else mix("#262c39", accent, 0.5) if hov else "#262c39"
+        p.setBrush(QColor(fill))
+        p.setPen(QPen(QColor(edge), 1))
+        p.drawRoundedRect(QRectF(card).adjusted(0.5, 0.5, -0.5, -0.5), 16, 16)
+        return card
+
+    def picture(self, p, rect, pix, letter, letter_pt):
+        if pix is not None and not pix.isNull():
+            p.drawPixmap(rect, pix)
+            return
+        p.setBrush(QColor("#11141b"))
+        p.setPen(QColor("#262c39"))
+        p.drawRoundedRect(QRectF(rect).adjusted(0.5, 0.5, -0.5, -0.5), 13, 13)
+        p.setPen(QColor("#8a91a6"))
+        p.setFont(QFont("Segoe UI", letter_pt, QFont.Bold))
+        p.drawText(rect, Qt.AlignCenter, letter)
+
+
+class GameDelegate(TileDelegate):
+    def paint(self, p, option, index):
+        game = index.data(TILE_ROLE) or {}
+        name = game.get("name") or ""
+        p.save()
+        p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform | QPainter.TextAntialiasing)
+        card = self.frame(p, option)
+        face = QRect(card.left() + (card.width() - self.ICON) // 2, card.top() + 10, self.ICON, self.ICON)
+        self.picture(p, face, index.data(PIX_ROLE), (name[:1] or "?").upper(), 28)
+        p.setFont(self.bold)
+        p.setPen(QColor("#e9ecf3"))
+        y = face.top() + self.ICON + 8
+        for line in wrap_lines(name, p.fontMetrics(), card.width() - 24):
+            p.drawText(QRect(card.left() + 12, y, card.width() - 24, 16), Qt.AlignLeft | Qt.AlignVCenter, line)
+            y += 16
+        p.setFont(self.small)
+        sy = card.top() + self.CARD.height() - 34
+        players = game.get("players")
+        if isinstance(players, int):
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor("#35c46f"))
+            p.drawEllipse(QPointF(card.left() + 16, sy), 3, 3)
+            p.setPen(QColor("#8a91a6"))
+            p.drawText(QRect(card.left() + 25, sy - 9, card.width() - 80, 18), Qt.AlignLeft | Qt.AlignVCenter,
+                       "{:,} playing".format(players))
+        up, down = game.get("up") or 0, game.get("down") or 0
+        if up + down > 0:
+            pct = int(round(100.0 * up / (up + down)))
+            p.setPen(QColor("#35c46f" if pct >= 80 else "#e9ecf3" if pct >= 60 else "#f07a82"))
+            p.drawText(QRect(card.right() - 62, sy - 9, 50, 18), Qt.AlignRight | Qt.AlignVCenter, "%d%%" % pct)
+        p.setPen(QColor("#8a91a6"))
+        p.drawText(QRect(card.left() + 12, card.top() + self.CARD.height() - 25, card.width() - 24, 18),
+                   Qt.AlignLeft | Qt.AlignVCenter, "ID  " + str(game.get("place", "")))
+        p.restore()
+
+
+class ServerDelegate(TileDelegate):
+    CARD = QSize(268, 112)
+    ICON = 56
+
+    def paint(self, p, option, index):
+        server = index.data(TILE_ROLE) or {}
+        p.save()
+        p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform | QPainter.TextAntialiasing)
+        card = self.frame(p, option)
+        face = QRect(card.left() + 12, card.top() + 12, self.ICON, self.ICON)
+        self.picture(p, face, index.data(PIX_ROLE), index.data(LETTER_ROLE) or "?", 20)
+        tx = face.left() + self.ICON + 12
+        right = card.left() + self.CARD.width() - 12
+        playing, cap = server.get("playing"), server.get("maxPlayers")
+        p.setFont(QFont("Segoe UI", 13, QFont.Bold))
+        p.setPen(QColor("#e9ecf3"))
+        p.drawText(QRect(tx, card.top() + 11, right - tx, 24), Qt.AlignLeft | Qt.AlignVCenter,
+                   "%s / %s" % (playing if playing is not None else "?", cap or "?"))
+        p.setFont(self.small)
+        p.setPen(QColor("#8a91a6"))
+        p.drawText(QRect(tx, card.top() + 13, right - tx, 18), Qt.AlignRight | Qt.AlignVCenter, "players")
+        bar = QRectF(tx, card.top() + 42, right - tx, 6)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor("#11141b"))
+        p.drawRoundedRect(bar, 3, 3)
+        if isinstance(playing, int) and cap:
+            frac = max(0.0, min(1.0, playing / float(cap)))
+            if frac > 0:
+                p.setBrush(QColor("#35c46f" if frac < 0.6 else "#f0b84a" if frac < 0.9 else "#f07a82"))
+                p.drawRoundedRect(QRectF(tx, bar.top(), max(6.0, bar.width() * frac), 6), 3, 3)
+        bits = []
+        ping, fps = server.get("ping"), server.get("fps")
+        if isinstance(ping, (int, float)):
+            bits.append("%d ms" % ping)
+        if isinstance(fps, (int, float)) and fps:
+            bits.append("%d FPS" % fps)
+        p.setPen(QColor("#8a91a6"))
+        p.drawText(QRect(tx, card.top() + 56, right - tx, 16), Qt.AlignLeft | Qt.AlignVCenter,
+                   "   \u2022   ".join(bits) or "no stats")
+        p.setPen(QColor("#262c39"))
+        p.drawLine(card.left() + 12, card.top() + 82, right, card.top() + 82)
+        job = str(server.get("id", ""))
+        p.setPen(QColor("#8a91a6"))
+        p.drawText(QRect(card.left() + 12, card.top() + self.CARD.height() - 24, card.width() - 24, 18),
+                   Qt.AlignLeft | Qt.AlignVCenter, "Job  " + (job[:22] + "\u2026" if len(job) > 22 else job))
+        p.restore()
+
+
+class TileGrid(QListWidget):
+    # cards flow into as many columns as fit and share the free width
+    GAP = 10
+
+    def __init__(self, delegate):
+        super().__init__()
+        self.card = delegate.CARD
+        self.setViewMode(QListWidget.IconMode)
+        self.setResizeMode(QListWidget.Adjust)
+        self.setMovement(QListWidget.Static)
+        self.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.setFrameShape(QFrame.NoFrame)
+        self.setMouseTracking(True)
+        self.setStyleSheet("QListWidget { background: transparent; border: none; padding: 0; }")
+        self.setItemDelegate(delegate(self))
+        self.fit()
+
+    def fit(self):
+        width = max(1, self.width() - 2 * self.frameWidth() - self.verticalScrollBar().sizeHint().width() - 4)
+        cols = max(1, width // (self.card.width() + self.GAP))
+        self.setGridSize(QSize(width // cols, self.card.height() + self.GAP))
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.fit()
+
+
+class LayoutPreview(QWidget):
+    # the monitor with one cell per Roblox window: the account avatar inside, drag a cell to move it,
+    # the other cells glide aside. Call sync() after anything that changes windows or layout settings.
+    def __init__(self, window):
+        super().__init__()
+        self.window = window
+        self.geo = QRectF()
+        self.acts, self.slots, self.pos, self.tgt, self.faces = [], [], {}, {}, {}
+        self.drag = None
+        self.timer = QTimer(self, interval=16)
+        self.timer.timeout.connect(self.step)
+        self.setFixedHeight(260)
+        self.setCursor(Qt.OpenHandCursor)
+
+    def sync(self, snap=False):
+        win, cfg = self.window, self.window.lay_cfg
+        monitors = list_monitors()
+        self.acts = [pid for pid in win.lay_order if pid not in win.lay_excluded]
+        self.slots, self.geo = [], QRectF()
+        if monitors and self.width() > 60:
+            mon = monitors[min(cfg["monitor"], len(monitors) - 1)]
+            left, top, right, bottom = mon["rect"]
+            scale = min((self.width() - 24) / float(right - left), (self.height() - 24) / float(bottom - top))
+            ox = (self.width() - (right - left) * scale) / 2.0
+            oy = (self.height() - (bottom - top) * scale) / 2.0
+            self.geo = QRectF(ox, oy, (right - left) * scale, (bottom - top) * scale)
+            area = mon["rect"] if cfg["full_monitor"] else mon["work"]
+            for x, y, w, h in (compute_layout(len(self.acts), area, cfg) if self.acts else []):
+                x1, y1 = ox + (x - left) * scale, oy + (y - top) * scale
+                self.slots.append((x1, y1, x1 + w * scale, y1 + h * scale))
+        if self.drag and len(self.drag["prov"]) != len(self.acts):
+            self.drag = None
+        self.retarget(self.drag["prov"] if self.drag else list(range(len(self.acts))))
+        for pid in list(self.pos):
+            if pid not in self.tgt:
+                del self.pos[pid]
+        for pid, rect in self.tgt.items():
+            self.pos.setdefault(pid, rect)    # a new window appears in place, the others glide
+        if snap:
+            self.pos = dict(self.tgt)
+        self.animate()
+        self.update()
+
+    def retarget(self, order):
+        # order[slot] = index in self.acts of the window that sits in that slot
+        self.tgt = {self.acts[a]: self.slots[s] for s, a in enumerate(order) if s < len(self.slots)}
+
+    def animate(self):
+        if not self.timer.isActive():
+            self.timer.start()
+
+    def step(self):
         busy = False
-        for k, tgt in self.lay_tgt.items():
-            if d and d["key"] == k:
-                continue                      # the lifted cell follows the mouse
-            cur = self.lay_pos.get(k, tgt)
+        for pid, tgt in self.tgt.items():
+            if self.drag and self.drag["pid"] == pid:
+                continue    # the lifted cell follows the mouse
+            cur = self.pos.get(pid, tgt)
             new = tuple(c + (t - c) * 0.34 for c, t in zip(cur, tgt))
             if max(abs(t - c) for c, t in zip(new, tgt)) < 0.6:
                 new = tgt
             else:
                 busy = True
-            self.lay_pos[k] = new
-        try:
-            self.lay_paint()
-        except tk.TclError:
-            return
-        if busy:
-            self.lay_animate()
+            self.pos[pid] = new
+        self.update()
+        if not busy:
+            self.timer.stop()
 
-    def _lay_avatar(self, uid, size):
-        # avatar of an account scaled to `size` px, or None when it is not loaded (yet)
-        if uid is None:
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.sync(snap=True)
+
+    def face(self, pid, side):
+        icon = self.window.icons.get(self.window.pid_uid(pid))
+        if icon is None:
             return None
-        size = int(max(12, min(80, size)))
-        raw = self.avatar_pil.get(uid)
-        if raw is not None and ImageTk is not None:
-            img = self.lay_av_cache.get((uid, size))
-            if img is None:
-                img = self.lay_av_cache[(uid, size)] = ImageTk.PhotoImage(raw.resize((size, size), Image.LANCZOS))
-            return img
-        img = self.avatars.get(uid)
-        return img if img is not None and img.width() <= size else None
+        key = (pid, icon.cacheKey(), side)
+        if key not in self.faces:
+            if len(self.faces) > 300:
+                self.faces.clear()
+            source = icon.pixmap(QSize(side * 2, side * 2))
+            self.faces[key] = round_pixmap(source, side, side / 2.0, self.devicePixelRatioF()) \
+                if not source.isNull() else None
+        return self.faces[key]
 
-    def _lay_cell(self, cv, r, win, num, lifted):
-        x1, y1, x2, y2 = r
+    def paintEvent(self, _event):
+        if self.geo.isEmpty():
+            return
+        p = QPainter(self)
+        p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform | QPainter.TextAntialiasing)
+        p.setBrush(QColor("#08090d"))
+        p.setPen(QColor("#262c39"))
+        p.drawRect(QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5))
+        p.drawRect(self.geo)
+        self.empty_grid(p)
+        d = self.drag
+        order = d["prov"] if d else list(range(len(self.acts)))
+        number = {self.acts[a]: s + 1 for s, a in enumerate(order) if a < len(self.acts)}
+        if d and self.slots:
+            x1, y1, x2, y2 = self.slots[d["prov"].index(d["src"])]
+            p.setBrush(QColor(mix("#0b0d12", accent_color(), 0.14)))
+            p.setPen(QPen(QColor(accent_color()), 2, Qt.DashLine))
+            p.drawRoundedRect(QRectF(x1 + 1, y1 + 1, x2 - x1 - 2, y2 - y1 - 2), 7, 7)
+        lifted = None
+        for pid in self.acts:
+            rect = self.pos.get(pid)
+            if rect is None:
+                continue
+            if d and d["pid"] == pid:
+                lifted = (pid, rect)
+                continue
+            self.cell(p, pid, rect, number.get(pid, 0), False)
+        if lifted:
+            self.cell(p, lifted[0], lifted[1], number.get(lifted[0], 0), True)
+        if not self.acts:
+            card = QRectF(0, 0, 300, 60)
+            card.moveCenter(QRectF(self.rect()).center())
+            p.setBrush(QColor("#171b24"))
+            p.setPen(QColor("#262c39"))
+            p.drawRoundedRect(card, 8, 8)
+            p.setPen(QColor("#e9ecf3"))
+            p.setFont(QFont("Segoe UI Semilight", 12))
+            p.drawText(card.adjusted(0, 8, 0, -26), Qt.AlignCenter, "No Roblox windows found.")
+            p.setPen(QColor("#8a91a6"))
+            p.setFont(QFont("Segoe UI", 8))
+            p.drawText(card.adjusted(0, 32, 0, -6), Qt.AlignCenter, "Launch an account and its window appears here.")
+
+    def empty_grid(self, p):
+        # dashed places of the grid, shown while there are no windows (as in the original)
+        cfg, monitors, g = self.window.lay_cfg, list_monitors(), self.geo
+        mon = monitors[min(cfg["monitor"], len(monitors) - 1)]
+        # the original's own grid maths, so both programs draw the same cells
+        state = SimpleNamespace(settings={"layout": cfg}, lay_cur_mon=lambda: mon, lay_acts=self.acts,
+                                lay_geo=(g.left(), g.top(), g.right(), g.bottom()))
+        p.setBrush(Qt.NoBrush)
+        p.setPen(QPen(QColor(mix("#0b0d12", accent_color(), 0.3)), 1, Qt.DashLine))
+        for x1, y1, x2, y2 in lay_grid_rects(state):
+            p.drawRoundedRect(QRectF(x1 + 1, y1 + 1, x2 - x1 - 2, y2 - y1 - 2), 6, 6)
+
+    def cell(self, p, pid, rect, num, lifted):
+        x1, y1, x2, y2 = rect
+        accent = accent_color()
         if lifted:
             cx, cy = (x1 + x2) / 2.0, (y1 + y2) / 2.0
             hw, hh = (x2 - x1) / 2.0 * 1.12, (y2 - y1) / 2.0 * 1.12
             x1, y1, x2, y2 = cx - hw, cy - hh, cx + hw, cy + hh
-            round_rect(cv, x1 + 5, y1 + 7, x2 + 5, y2 + 7, 8, fill="#040508", outline="")   # shadow
-        rad = max(1, min(7, (x2 - x1) / 3.0, (y2 - y1) / 3.0))
-        round_rect(cv, x1 + 1, y1 + 1, x2 - 1, y2 - 1, rad,
-                   fill=mix(BG3, ACCENT, 0.42 if lifted else 0.26), outline="#ffffff" if lifted else ACCENT,
-                   width=2 if lifted else 1)
+            p.setBrush(QColor("#040508"))
+            p.setPen(Qt.NoPen)
+            p.drawRoundedRect(QRectF(x1 + 5, y1 + 7, x2 - x1, y2 - y1), 8, 8)
         cw, ch = x2 - x1, y2 - y1
-        av = self._lay_avatar(win.get("uid"), min(cw, ch) - 8) if min(cw, ch) >= 20 else None
-        if av is not None:
-            cv.create_image((x1 + x2) / 2, (y1 + y2) / 2, image=av)
+        radius = max(1.0, min(7.0, cw / 3.0, ch / 3.0))
+        p.setBrush(QColor(mix("#171b24", accent, 0.42 if lifted else 0.26)))
+        p.setPen(QPen(QColor("#ffffff" if lifted else accent), 2 if lifted else 1))
+        p.drawRoundedRect(QRectF(x1 + 2, y1 + 2, max(1.0, cw - 4), max(1.0, ch - 4)), radius, radius)
+        side = int(max(12, min(96, min(cw, ch) - 8)))
+        pix = self.face(pid, side) if min(cw, ch) >= 20 else None
+        if pix is not None:
+            face = QRectF((x1 + x2) / 2.0 - side / 2.0, (y1 + y2) / 2.0 - side / 2.0, side, side)
+            p.drawPixmap(face.toRect(), pix)
+            p.setBrush(Qt.NoBrush)
+            p.setPen(QPen(QColor(mix(accent, "#ffffff", 0.35)), 1.5))
+            p.drawEllipse(face)
             if min(cw, ch) >= 46:
-                cv.create_text(x1 + 5, y1 + 4, anchor="nw", text=str(num), fill="#ffffff", font=self.lay_font)
+                p.setFont(QFont("Segoe UI", 8, QFont.Bold))
+                p.setPen(QColor("#ffffff"))
+                p.drawText(QRectF(x1 + 6, y1 + 3, 24, 14), Qt.AlignLeft | Qt.AlignVCenter, str(num))
         elif cw > 22 and ch > 14:
-            txt = self._fit_text(self.lay_font, "%d %s" % (num, win["name"]), cw - 8)
-            cv.create_text((x1 + x2) / 2, (y1 + y2) / 2, text=txt, fill="#ffffff", font=self.lay_font)
+            p.setFont(QFont("Segoe UI", 8, QFont.Bold))
+            p.setPen(QColor("#ffffff"))
+            text = p.fontMetrics().elidedText("%d %s" % (num, self.window.pid_name(pid) if self.window.pid_uid(pid) else "Roblox"), Qt.ElideRight,
+                                              max(10, int(cw) - 8))
+            p.drawText(QRectF(x1, y1, cw, ch), Qt.AlignCenter, text)
 
-    def lay_grid_rects(self):
-        # the real cell grid for the current size settings: bigger windows -> fewer, larger cells
-        try:
-            cfg, mon = self.settings["layout"], self.lay_cur_mon()
-            gx1, gy1, gx2, gy2 = self.lay_geo
-            ml, mt, mr, mb = mon["rect"]
-            s = (gx2 - gx1) / float(max(1, mr - ml))
-            l, t, r, b = mon["rect"] if cfg["full_monitor"] else mon["work"]
-            m, gap = cfg["margin"], cfg["gap"]
-            l, t, r, b = l + m, t + m, r - m, b - m
-            aw, ah = max(1, r - l), max(1, b - t)
-            n = len(self.lay_acts)
-            if cfg["size_mode"] == "custom":
-                w, h = max(1, cfg["w"]), max(1, cfg["h"])
-                cols = cfg["cols"] or max(1, (aw + gap) // (w + gap))
-                rows = max(1, (ah + gap) // (h + gap))
-            else:
-                cols = cfg["cols"] or (auto_cols(n, aw, ah, gap) if n else 2)
-                cols = max(1, min(cols, n) if n else cols)
-                rows = -(-n // cols) if n else 2
-                w, h = (aw - gap * (cols - 1)) / float(cols), (ah - gap * (rows - 1)) / float(rows)
-            out = []
-            for rr in range(int(min(rows, 40))):
-                for cc in range(int(min(cols, 40))):
-                    x, y = l + cc * (w + gap), t + rr * (h + gap)
-                    if x >= r or y >= b:
-                        continue
-                    out.append((gx1 + (x - ml) * s, gy1 + (y - mt) * s,
-                                gx1 + (min(x + w, r) - ml) * s, gy1 + (min(y + h, b) - mt) * s))
-            return out
-        except (KeyError, IndexError, AttributeError, tk.TclError, ZeroDivisionError):
-            return []
-
-    def lay_paint(self):
-        cv = self.lay_cv
-        cv.delete("all")
-        gx1, gy1, gx2, gy2 = self.lay_geo
-        cv.create_rectangle(gx1, gy1, gx2, gy2, fill=mix(BG, "#000000", 0.25), outline=BORDER)
-        for (x1, y1, x2, y2) in self.lay_grid_rects():
-            rad = max(1, min(7, (x2 - x1) / 4.0, (y2 - y1) / 4.0))
-            round_rect(cv, x1 + 1, y1 + 1, x2 - 1, y2 - 1, rad, fill="", outline=mix(BG, ACCENT, 0.3), dash=(3, 4))
-        d = self.lay_drag
-        if d:
-            try:
-                tx1, ty1, tx2, ty2 = self.lay_slots[d["prov"].index(d["src"])]
-                round_rect(cv, tx1 + 1, ty1 + 1, tx2 - 1, ty2 - 1, 7, fill=mix(BG, ACCENT, 0.14), outline=ACCENT,
-                           dash=(5, 3), width=2)
-            except (ValueError, IndexError):
-                pass
-        lifted = None
-        for w in self.lay_acts:
-            r = self.lay_pos.get(w["key"])
-            if not r:
-                continue
-            if d and d["key"] == w["key"]:
-                lifted = (r, w)
-                continue
-            self._lay_cell(cv, r, w, self.lay_num.get(w["key"], 0), False)
-        if lifted:
-            self._lay_cell(cv, lifted[0], lifted[1], self.lay_num.get(lifted[1]["key"], 0), True)
-        if not self.lay_acts:
-            mx, my = cv.winfo_width() / 2, cv.winfo_height() / 2
-            round_rect(cv, mx - 150, my - 30, mx + 150, my + 30, 16, fill=mix(BG, BG3, 0.8), outline=BORDER)
-            cv.create_text(mx, my - 8, text="No Roblox windows found.", fill=FG, font=("Segoe UI Semilight", 12))
-            cv.create_text(mx, my + 13, text="Launch an account and its window appears here.", fill=FG_DIM, font=FONT_S)
-
-    # --- actions
-    def arrange(self, keep_min=False):
-        self.bg(lambda: self.lay_arrange_work(keep_min=keep_min), self.lay_arranged)
-
-    def lay_arrange_work(self, only=None, subset=None, keep_min=False):
-        # subset = keys of the windows that really change their cell: only those are touched
-        # keep_min = minimized windows are moved in the background and stay minimized
-        # only = set of new window handles: with a custom size they go into free grid cells and the other windows
-        # are not touched; in fit-to-grid mode the grid depends on the window count, so every window is placed
-        with self.lay_lock:
-            cfg = dict(self.settings["layout"])
-            wins = [w for w in self.lay_gather()[0] if w["pid"] not in self.lay_excl]
-            if not wins:
-                return 0, ([], set())
-            mon = self.lay_cur_mon()
-            area = mon["rect"] if cfg["full_monitor"] else mon["work"]
-            rects = compute_layout(len(wins), area, cfg)
-            targets = list(zip(wins, rects))
-            if subset is not None:
-                targets = [t for t in targets if t[0]["key"] in subset]
-            elif only is not None and cfg["size_mode"] == "custom":
-                new = [w for w in wins if w["hwnd"] in only]
-                busy = [self.lay_home[w["hwnd"]] if w["iconic"] and w["hwnd"] in self.lay_home else w["rect"]
-                        for w in wins if w["hwnd"] not in only and (not w["iconic"] or w["hwnd"] in self.lay_home)]
-                targets = list(zip(new, pick_free_cells(area, cfg, busy, len(new))))
-            bad, errs = [], set()
-            placed = 0
-            for w, r in targets:
-                placed += 1
-                st = self.lay_big.get(w["hwnd"])
-                if st:
-                    st["rect"] = r        # an F11 window keeps its size; F11 will bring it back to this cell
-                    continue
-                hidden = w["hwnd"] in self.lay_home and w["iconic"]
-                if hidden:
-                    self.lay_home[w["hwnd"]] = r      # it comes back into this cell when it is restored
-                got, err = place_window(w["hwnd"], r, cfg, self.lay_orig, keep_min or hidden)
-                if err:
-                    errs.add(err)
-                if got:
-                    bad.append((r[2], r[3], got[0], got[1]))
-            return placed, (bad, errs)
-
-    def lay_arranged(self, res):
-        n, (bad, errs) = res
-        if not n:
-            self.log("No Roblox windows to arrange.")
+    def mousePressEvent(self, event):
+        if event.button() != Qt.LeftButton:
             return
-        self.log("Arranged %d window(s)." % n)
-        if 5 in errs:
-            self.log("Windows refused to move the windows (access denied). Roblox is probably running as "
-                     "administrator: start this app as administrator too.")
-        elif errs:
-            self.log("Windows reported error code(s) %s while moving windows." % sorted(errs))
-        if bad:
-            a, b, c, d = bad[0]
-            self.log("%d window(s) did not take the requested size (asked %d \u00d7 %d, got %d \u00d7 %d) - "
-                     "Roblox is resisting the resize." % (len(bad), a, b, c, d))
-        self.lay_refresh()
-
-    def lay_restore_borders(self):
-        def work():
-            n = 0
-            with self.lay_lock:
-                for hwnd, st in list(self.lay_orig.items()):
-                    if _WU.IsWindow(hwnd):
-                        cur = _WU.GetWindowLongW(hwnd, -16) & 0xFFFFFFFF
-                        mask = WS_CAPTION | WS_THICKFRAME
-                        _WU.SetWindowLongW(hwnd, -16, ctypes.c_long((cur & ~mask) | (st & mask)).value)
-                        _WU.SetWindowPos(hwnd, None, 0, 0, 0, 0,
-                                         SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED)
-                        n += 1
-                self.lay_orig.clear()
-            return n
-
-        self.bg(work, lambda n: (self.log("Borders restored on %d window(s)." % n), self.lay_refresh()))
-
-    def lay_measure(self):
-        def work():
-            wins = [w for w in self.lay_gather()[0] if not w["iconic"]]
-            if not wins:
-                return None
-            hwnd = wins[0]["hwnd"]
-            rc = wintypes.RECT()
-            _WU.GetWindowRect(hwnd, ctypes.byref(rc))
-            w0, h0 = rc.right - rc.left, rc.bottom - rc.top
-            fl = SWP_NOZORDER | SWP_NOACTIVATE
-            _WU.SetWindowPos(hwnd, None, rc.left, rc.top, 50, 50, fl)      # normal resize -> Roblox clamps it
-            r2 = wintypes.RECT()
-            _WU.GetWindowRect(hwnd, ctypes.byref(r2))
-            res = (r2.right - r2.left, r2.bottom - r2.top)
-            _WU.SetWindowPos(hwnd, None, rc.left, rc.top, w0, h0, fl)
-            return res
-
-        def done(res):
-            self.lay_min = res
-            self.log("Roblox minimum window size: %d \u00d7 %d." % res if res else "No visible Roblox window to measure.")
-            self.lay_update_note()
-
-        self.bg(work, done)
-
-    # --- focus + hotkeys + auto-capture
-    def lay_focus_step(self, d):
-        def work():
-            wins = self.lay_gather()[0]
-            if not wins:
+        pt = event.position()
+        for i, pid in enumerate(self.acts):
+            r = self.pos.get(pid)
+            if r and r[0] <= pt.x() <= r[2] and r[1] <= pt.y() <= r[3]:
+                self.drag = {"pid": pid, "src": i, "prov": list(range(len(self.acts))), "moved": False,
+                             "dx": pt.x() - (r[0] + r[2]) / 2.0, "dy": pt.y() - (r[1] + r[3]) / 2.0}
+                self.setCursor(Qt.ClosedHandCursor)
+                self.update()
                 return
-            fg = _WU.GetForegroundWindow()
-            idx = next((i for i, w in enumerate(wins) if w["hwnd"] == fg), None)
-            nxt = (idx + d) % len(wins) if idx is not None else (0 if d > 0 else len(wins) - 1)
-            focus_window(wins[nxt]["hwnd"])
 
-        self.bg(work)
-
-    def lay_hotkeys_apply(self):
-        if self.lay_hk:
-            self.lay_hk.stop()
-            self.lay_hk = None
-        if self.lay_kh:
-            self.lay_kh.stop()
-            self.lay_kh = None
-        if not self.settings.get("layout", {}).get("hotkeys"):
+    def mouseMoveEvent(self, event):
+        d = self.drag
+        if not d or d["pid"] not in self.pos:
             return
-        self.lay_hk = HotkeyThread({1: (0x0003, 0x78, self.arrange, "Ctrl+Alt+F9")}, self.log)
-        self.lay_hk.start()
-        self.lay_kh = RobloxKeyHook(self.lay_f11, self.log)
-        self.lay_kh.start()
+        pt = event.position()
+        x1, y1, x2, y2 = self.pos[d["pid"]]
+        hw, hh = (x2 - x1) / 2.0, (y2 - y1) / 2.0
+        cx, cy = pt.x() - d["dx"], pt.y() - d["dy"]
+        self.pos[d["pid"]] = (cx - hw, cy - hh, cx + hw, cy + hh)
+        d["moved"] = True
+        if self.slots:
+            best = min(range(len(self.slots)), key=lambda i: (
+                (self.slots[i][0] + self.slots[i][2]) / 2.0 - pt.x()) ** 2 + (
+                (self.slots[i][1] + self.slots[i][3]) / 2.0 - pt.y()) ** 2)
+            if best != d["prov"].index(d["src"]):
+                d["prov"].remove(d["src"])
+                d["prov"].insert(best, d["src"])
+                self.retarget(d["prov"])
+                self.animate()
+        self.update()
 
-    def lay_f11(self, hwnd):
-        # F11 on a Roblox window cycles: full screen -> a bit smaller (80% of the screen) -> back to its layout cell
-        with self.lay_lock:
-            for h in [h for h in self.lay_big if not _WU.IsWindow(h)]:
-                self.lay_big.pop(h, None)
-            cfg = dict(self.settings.get("layout") or {})
-            for k, v in LAYOUT_DEFAULTS.items():
-                cfg.setdefault(k, v)
-            mon = self.lay_cur_mon()
-            st = self.lay_big.get(hwnd)
-            if st is None:
-                rc = wintypes.RECT()
-                _WU.GetWindowRect(hwnd, ctypes.byref(rc))
-                self.lay_big[hwnd] = {"stage": 1, "rect": (rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top)}
-                l, t, r, b = mon["rect"]
-                place_window(hwnd, (l, t, r - l, b - t), dict(cfg, borderless=True), self.lay_orig)
-                self.log("F11: full screen.")
-            elif st["stage"] == 1:
-                st["stage"] = 2
-                l, t, r, b = mon["work"]
-                w, h = int((r - l) * 0.8), int((b - t) * 0.8)
-                rect = (l + (r - l - w) // 2, t + (b - t - h) // 2, w, h)
-                place_window(hwnd, rect, dict(cfg, borderless=False), self.lay_orig)
-                self.log("F11: a bit smaller (%d \u00d7 %d)." % (w, h))
+    def mouseReleaseEvent(self, event):
+        d, self.drag = self.drag, None
+        self.setCursor(Qt.OpenHandCursor)
+        if not d:
+            return
+        n = len(self.acts)
+        if d["moved"] and d["prov"] != list(range(n)) and len(d["prov"]) == n:
+            self.window.reorder_cells([self.acts[a] for a in d["prov"]])
+        else:
+            self.retarget(list(range(n)))
+        self.animate()
+        self.update()
+
+
+class PresetDelegate(QStyledItemDelegate):
+    def __init__(self, window):
+        super().__init__(window)
+        self.window = window
+
+    def sizeHint(self, option, index):
+        return QSize(200, 104)
+
+    def paint(self, p, option, index):
+        preset = index.data(Qt.UserRole)
+        p.save()
+        p.setRenderHint(QPainter.Antialiasing)
+        card = option.rect.adjusted(3, 3, -3, -3)
+        picked = bool(option.state & QStyle.State_Selected)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor("#07080c"))
+        p.drawRoundedRect(card.translated(0, 3), 14, 14)
+        p.setBrush(QColor("#1f2840" if picked else "#171b24"))
+        p.setPen(QColor("#5b8cff" if picked else "#262c39"))
+        p.drawRoundedRect(card, 14, 14)
+
+        thumb = QRect(card.left() + 14, card.top() + 16, 64, 64)
+        clip = QPainterPath()
+        clip.addRoundedRect(thumb, 14, 14)
+        p.fillPath(clip, QColor("#1b2540"))
+        picture = self.window.preset_picture(preset.get("image"))
+        if picture is not None:
+            p.save()
+            p.setClipPath(clip)
+            p.drawPixmap(thumb, picture)
+            p.restore()
+        else:
+            p.setPen(QColor("#a9c0ff"))
+            p.drawText(thumb, Qt.AlignCenter, preset["name"][:1].upper())
+
+        ids = preset.get("accounts") or []
+        left = thumb.right() + 16
+        bold = QFont(option.font)
+        bold.setBold(True)
+        p.setFont(bold)
+        p.setPen(QColor("#e9ecf3"))
+        p.drawText(QRect(left, card.top() + 10, card.width() - 270, 24), Qt.AlignVCenter,
+                   p.fontMetrics().elidedText(preset["name"], Qt.ElideRight, card.width() - 270))
+        p.setFont(option.font)
+        p.setPen(QColor("#a9c0ff"))
+        p.drawText(card.adjusted(0, 12, -14, 0), Qt.AlignRight | Qt.AlignTop,
+                   "%d account(s)" % len(ids) if ids else "selected accounts")
+        p.setPen(QColor("#8a91a6"))
+        saved = preset.get("saved")
+        p.drawText(card.adjusted(0, 34, -14, 0), Qt.AlignRight | Qt.AlignTop,
+                   time.strftime("%Y-%m-%d %H:%M", time.localtime(saved)) if saved else "-")
+
+        names = {a["id"]: a["name"] for a in self.window.accounts}
+        fit = max(1, (card.right() - left - 40) // 20)
+        for k, uid in enumerate(ids[:fit]):
+            face = QRect(left + k * 20, card.top() + 56, 28, 28)
+            circle = QPainterPath()
+            circle.addEllipse(face)
+            p.fillPath(circle, QColor("#0b0d12"))
+            icon = self.window.icons.get(uid)
+            if icon:
+                p.save()
+                p.setClipPath(circle)
+                icon.paint(p, face)
+                p.restore()
             else:
-                self.lay_big.pop(hwnd, None)
-                place_window(hwnd, st["rect"], cfg, self.lay_orig)
-                self.log("F11: back to the layout.")
+                p.setPen(QColor("#8a91a6"))
+                p.drawText(face, Qt.AlignCenter, names.get(uid, "?")[:1].upper())
+            p.setPen(QColor("#596176"))
+            p.setBrush(Qt.NoBrush)
+            p.drawEllipse(face)
+        if len(ids) > fit:
+            p.setPen(QColor("#a9c0ff"))
+            p.drawText(QRect(left + fit * 20 + 12, card.top() + 56, 40, 28), Qt.AlignVCenter, "+%d" % (len(ids) - fit))
+        p.restore()
 
-    def lay_guard_loop(self):
-        # puts back windows whose size drifted from their layout cell (Roblox resizes itself on rejoin / game load)
-        pending, stuck = {}, {}
-        while not self.stopping:
-            time.sleep(1)
+
+class HubApp:
+    # what DiscordHub expects from the old App class
+    def __init__(self, window):
+        self.window = window
+        self.settings = {"webhook": dict(WEBHOOK_DEFAULTS, **(window.settings.get("webhook") or {}))}
+        self.q = WindowQueue(window)
+        self.own_pres = {}
+
+    procs = property(lambda self: self.window.procs)
+    accounts = property(lambda self: self.window.accounts)
+    multi = property(lambda self: self.window.multi)
+    presence = property(lambda self: self.window.presence)
+    invalid = property(lambda self: self.window.invalid)
+    sess_open = property(lambda self: self.window.sess_open)
+    stats = property(lambda self: self.window.last_stats)
+    stopping = property(lambda self: self.window.closing.is_set())
+
+    @property
+    def started(self):
+        times = self.window.started_at
+        return {uid: times[p.pid] for uid, p in list(self.procs.items()) if p.pid in times}
+
+    def log(self, text):
+        self.window.log(text)
+
+    def find(self, uid):
+        return next((a for a in self.accounts if a["id"] == uid), None)
+
+    def stop_uid(self, uid):
+        self.window.stop_account(uid)
+
+    def remote_launch(self, ids, place=None):
+        answer, done = [], threading.Event()
+
+        def run():    # widgets may only be read on the window thread
             try:
-                cfg = dict(LAYOUT_DEFAULTS, **(self.settings.get("layout") or {}))
-                if not cfg.get("keep_layout") or self.launching or _WU.GetAsyncKeyState(1) < 0:
-                    pending.clear()
-                    continue
-                fixed = 0
-                with self.lay_lock:
-                    wins = [w for w in self.lay_gather()[0] if w["pid"] not in self.lay_excl]
-                    if not wins:
-                        continue
-                    mon = self.lay_cur_mon()
-                    area = mon["rect"] if cfg["full_monitor"] else mon["work"]
-                    rects = compute_layout(len(wins), area, cfg)
-                    live = {w["hwnd"] for w in wins}
-                    for d in (pending, stuck):
-                        for h in [h for h in d if h not in live]:
-                            d.pop(h, None)
-                    off, due = set(), []
-                    for w, r in zip(wins, rects):
-                        hwnd = w["hwnd"]
-                        size = (w["rect"][2], w["rect"][3])
-                        if w["iconic"] or hwnd in self.lay_big or (
-                                abs(size[0] - r[2]) <= 2 and abs(size[1] - r[3]) <= 2):
-                            pending.pop(hwnd, None)
-                            stuck.pop(hwnd, None)
-                            continue
-                        off.add(hwnd)
-                        if stuck.get(hwnd) == size:
-                            continue
-                        if pending.get(hwnd) != size:
-                            pending[hwnd] = size      # must stay wrong for two checks in a row
-                            continue
-                        pending.pop(hwnd, None)
-                        due.append((w, r))
-                    if due and cfg["size_mode"] == "custom":
-                        busy = [self.lay_home[w["hwnd"]] if w["iconic"] and w["hwnd"] in self.lay_home else w["rect"]
-                                for w in wins if w["hwnd"] not in off and (not w["iconic"] or w["hwnd"] in self.lay_home)]
-                        cells = pick_free_cells(area, cfg, busy, len(due))
-                        due = [(w, c) for (w, _r), c in zip(due, cells)]
-                    for w, r in due:
-                        got, _err = place_window(w["hwnd"], r, cfg, self.lay_orig, False)
-                        if got:
-                            stuck[w["hwnd"]] = got    # Roblox refuses this size: do not fight it on every check
-                        else:
-                            stuck.pop(w["hwnd"], None)
-                            fixed += 1
-                if fixed:
-                    self.log("Put %d window(s) back to the layout size." % fixed)
-                    self.q.put(self.lay_refresh)
-            except Exception:
-                pass
+                answer.append(self.window.remote_launch(ids, place))
+            finally:
+                done.set()
+        self.window.bus.run.emit(run)
+        done.wait(15)
+        return answer[0] if answer else "The launch could not be started."
 
-    def lay_restore_size(self, hwnd, rect, cfg):
-        # Roblox resizes itself some time after it is restored: put the layout size back until it sticks
-        got = None
-        for delay in (0.0, 0.3, 0.6, 1.0, 1.5, 2.5, 4.0):
-            time.sleep(delay)
-            if not _WU.IsWindow(hwnd) or _WU.IsIconic(hwnd) or hwnd in self.lay_big:
-                return
-            with self.lay_lock:
-                got, _err = place_window(hwnd, rect, cfg, self.lay_orig, False)
-        if got:
-            self.log("Roblox keeps resizing a restored window (asked %d x %d, got %d x %d)." % (rect[2], rect[3], got[0], got[1]))
 
+class WindowQueue:
+    def __init__(self, window):
+        self.window = window
+
+    def put(self, fn):
+        self.window.bus.run.emit(fn)
+
+
+HELP = (
+    ("Quick start",
+     "1. Press Add and log in to your Roblox account. More > Add by cookie adds one from a .ROBLOSECURITY cookie.\n"
+     "2. Select accounts in the list (Ctrl+click or Shift+click for several).\n"
+     "3. On the Launch tab choose where they should go and press Launch selected.\n"
+     "Start Roblox only from this app. The top right must say Multi-instance: ACTIVE. If it does not, use "
+     "Settings > Close all Roblox."),
+    ("Accounts list",
+     "Edit changes group and description. Check tests saved logins. Drag rows or use Up / Down to set the launch "
+     "order. Right-click for copying, sorting, groups and re-login."),
+    ("Launch tab",
+     "Join a game, a specific server (Job ID), a private server link or follow a player. Keep the delay at 8+ "
+     "seconds for many accounts."),
+    ("Layout tab",
+     "Arranges all Roblox windows in a grid. Ctrl+Alt+F9 arranges; F11 on a Roblox window cycles full screen, "
+     "smaller and layout; F12 is blocked in Roblox."),
+    ("Monitor tab", "Live CPU, memory and preview for every running client, with quick buttons."),
+    ("Presets tab",
+     "A preset remembers accounts, game, window layout and launch settings. Run starts it all again. Rejoining "
+     "exact servers works only while they still exist."),
+    ("Performance tab",
+     "Anti-AFK, efficiency mode, memory cleaning, CPU priority and limit, graphics and FastFlags. FPS and graphics "
+     "apply to clients started afterwards. A FPS limit of 10-30 is plenty for AFK."),
+    ("Webhook tab", "Discord notifications, status reports and optional bot commands."),
+    ("Macro recorder", "Records your mouse and keyboard and plays them back. The hotkeys also work in games."),
+    ("Problems",
+     "Login window does not open: pip install pywebview. Previews need: pip install pillow. A client does not "
+     "start: check that Multi-instance is ACTIVE and read the activity log."),
+)
+
+
+class LayoutKeeper:
+    # auto-arrange, keeping sizes and hiding covered windows; the logic is taken from the old App class
     def lay_hide_loop(self):
         # minimizes Roblox windows that other windows fully cover; a window the user brings back is left alone
         # until it has been visible once (exempt is cleared then), after that it can be minimized again.
@@ -7413,6 +4579,146 @@ class App:
                 self.log("Hide-covered error: %s" % e)
                 time.sleep(10)
 
+    def lay_restore_size(self, hwnd, rect, cfg):
+        # Roblox resizes itself some time after it is restored: put the layout size back until it sticks
+        got = None
+        for delay in (0.0, 0.3, 0.6, 1.0, 1.5, 2.5, 4.0):
+            time.sleep(delay)
+            if not _WU.IsWindow(hwnd) or _WU.IsIconic(hwnd) or hwnd in self.lay_big:
+                return
+            with self.lay_lock:
+                got, _err = place_window(hwnd, rect, cfg, self.lay_orig, False)
+        if got:
+            self.log("Roblox keeps resizing a restored window (asked %d x %d, got %d x %d)." % (rect[2], rect[3], got[0], got[1]))
+
+
+    def __init__(self, window):
+        self.window, self.lay_home = window, {}
+
+    settings = property(lambda self: {"layout": self.window.lay_cfg})
+    stopping = property(lambda self: self.window.closing.is_set())
+    launching = property(lambda self: self.window.launching)
+    lay_big = property(lambda self: self.window.lay_big)
+    lay_excl = property(lambda self: self.window.lay_excluded)
+    lay_lock = property(lambda self: self.window.lay_lock)
+    lay_orig = property(lambda self: self.window.lay_orig)
+
+    def log(self, text):
+        self.window.log(text)
+
+    q = property(lambda self: WindowQueue(self.window))
+
+    def lay_gather(self):
+        # windows in grid order, without the excluded ones
+        wins = [{"pid": pid, "hwnd": hwnd, "key": self.window.layout_key(pid), "rect": self.window.window_rect(hwnd),
+                 "iconic": bool(_WU.IsIconic(hwnd))}
+                for pid, hwnd in self.window.windows()]
+        return wins, 0
+
+    def lay_cur_mon(self):
+        monitors = list_monitors()
+        return monitors[min(self.settings["layout"]["monitor"], len(monitors) - 1)]
+
+    def lay_refresh(self):
+        self.window.windows()
+        self.window.show_window_list()
+
+    def lay_arrange_work(self, only=None, subset=None, keep_min=False):
+        # subset = keys of the windows that really change their cell: only those are touched
+        # keep_min = minimized windows are moved in the background and stay minimized
+        # only = set of new window handles: with a custom size they go into free grid cells and the other windows
+        # are not touched; in fit-to-grid mode the grid depends on the window count, so every window is placed
+        with self.lay_lock:
+            cfg = dict(self.settings["layout"])
+            wins = [w for w in self.lay_gather()[0] if w["pid"] not in self.lay_excl]
+            if not wins:
+                return 0, ([], set())
+            mon = self.lay_cur_mon()
+            area = mon["rect"] if cfg["full_monitor"] else mon["work"]
+            rects = compute_layout(len(wins), area, cfg)
+            targets = list(zip(wins, rects))
+            if subset is not None:
+                targets = [t for t in targets if t[0]["key"] in subset]
+            elif only is not None and cfg["size_mode"] == "custom":
+                new = [w for w in wins if w["hwnd"] in only]
+                busy = [self.lay_home[w["hwnd"]] if w["iconic"] and w["hwnd"] in self.lay_home else w["rect"]
+                        for w in wins if w["hwnd"] not in only and (not w["iconic"] or w["hwnd"] in self.lay_home)]
+                targets = list(zip(new, pick_free_cells(area, cfg, busy, len(new))))
+            bad, errs = [], set()
+            placed = 0
+            for w, r in targets:
+                placed += 1
+                st = self.lay_big.get(w["hwnd"])
+                if st:
+                    st["rect"] = r        # an F11 window keeps its size; F11 will bring it back to this cell
+                    continue
+                hidden = w["hwnd"] in self.lay_home and w["iconic"]
+                if hidden:
+                    self.lay_home[w["hwnd"]] = r      # it comes back into this cell when it is restored
+                got, err = place_window(w["hwnd"], r, cfg, self.lay_orig, keep_min or hidden)
+                if err:
+                    errs.add(err)
+                if got:
+                    bad.append((r[2], r[3], got[0], got[1]))
+            return placed, (bad, errs)
+
+    def lay_guard_loop(self):
+        # puts back windows whose size drifted from their layout cell (Roblox resizes itself on rejoin / game load)
+        pending, stuck = {}, {}
+        while not self.stopping:
+            time.sleep(1)
+            try:
+                cfg = dict(LAYOUT_DEFAULTS, **(self.settings.get("layout") or {}))
+                if not cfg.get("keep_layout") or self.launching or _WU.GetAsyncKeyState(1) < 0:
+                    pending.clear()
+                    continue
+                fixed = 0
+                with self.lay_lock:
+                    wins = [w for w in self.lay_gather()[0] if w["pid"] not in self.lay_excl]
+                    if not wins:
+                        continue
+                    mon = self.lay_cur_mon()
+                    area = mon["rect"] if cfg["full_monitor"] else mon["work"]
+                    rects = compute_layout(len(wins), area, cfg)
+                    live = {w["hwnd"] for w in wins}
+                    for d in (pending, stuck):
+                        for h in [h for h in d if h not in live]:
+                            d.pop(h, None)
+                    off, due = set(), []
+                    for w, r in zip(wins, rects):
+                        hwnd = w["hwnd"]
+                        size = (w["rect"][2], w["rect"][3])
+                        if w["iconic"] or hwnd in self.lay_big or (
+                                abs(size[0] - r[2]) <= 2 and abs(size[1] - r[3]) <= 2):
+                            pending.pop(hwnd, None)
+                            stuck.pop(hwnd, None)
+                            continue
+                        off.add(hwnd)
+                        if stuck.get(hwnd) == size:
+                            continue
+                        if pending.get(hwnd) != size:
+                            pending[hwnd] = size      # must stay wrong for two checks in a row
+                            continue
+                        pending.pop(hwnd, None)
+                        due.append((w, r))
+                    if due and cfg["size_mode"] == "custom":
+                        busy = [self.lay_home[w["hwnd"]] if w["iconic"] and w["hwnd"] in self.lay_home else w["rect"]
+                                for w in wins if w["hwnd"] not in off and (not w["iconic"] or w["hwnd"] in self.lay_home)]
+                        cells = pick_free_cells(area, cfg, busy, len(due))
+                        due = [(w, c) for (w, _r), c in zip(due, cells)]
+                    for w, r in due:
+                        got, _err = place_window(w["hwnd"], r, cfg, self.lay_orig, False)
+                        if got:
+                            stuck[w["hwnd"]] = got    # Roblox refuses this size: do not fight it on every check
+                        else:
+                            stuck.pop(w["hwnd"], None)
+                            fixed += 1
+                if fixed:
+                    self.log("Put %d window(s) back to the layout size." % fixed)
+                    self.q.put(self.lay_refresh)
+            except Exception:
+                pass
+
     def lay_loop(self):
         seen = None
         while not self.stopping:
@@ -7438,1086 +4744,12 @@ class App:
             except Exception:
                 pass
 
-    # ----- monitor -----
-    def build_monitor_page(self):
-        f = self.new_page("monitor", "Monitor",
-                          "Every Roblox window this app sees, live - CPU and memory over time, with a preview and quick controls.")
-        crow = tk.Frame(f, bg=BG2)
-        crow.pack(fill="x", pady=(0, 6))
-        mklabel(crow, "Cards per row").pack(side="left")
-        self.mon_cols_var = tk.StringVar(value=str(_int(self.settings.get("mon_cols"), 3, 1, 8)))
-        mkspin(crow, self.mon_cols_var, 1, 8, self.mon_cols_changed, 4).pack(side="left", padx=8)
-        mklabel(crow, "The cards get smaller with the window, so this many always fit.", dim=True,
-                font=FONT_S).pack(side="left")
-        wrap = tk.Frame(f, bg=BG2)
-        wrap.pack(fill="both", expand=True)
-        sb = ttk.Scrollbar(wrap, orient="vertical", style="Slim.Vertical.TScrollbar")
-        sb.pack(side="right", fill="y", padx=(4, 0))
-        self.mon_canvas = tk.Canvas(wrap, bg=BG2, highlightthickness=0, bd=0, yscrollcommand=sb.set, yscrollincrement=40)
-        self.mon_canvas.pack(side="left", fill="both", expand=True)
-        sb.config(command=self.mon_canvas.yview)
-        self.mon_inner = tk.Frame(self.mon_canvas, bg=BG2)
-        self.mon_win = self.mon_canvas.create_window((0, 0), window=self.mon_inner, anchor="nw")
-        self.mon_inner.bind("<Configure>", lambda _e: self.mon_fix_scroll())
-        self.mon_canvas.bind("<Configure>", self.mon_on_cfg)
-        self.mon_empty = mklabel(self.mon_inner, "No Roblox windows running. Start some accounts from the Launch tab.", dim=True)
-        self.mon_empty.grid(row=0, column=0, sticky="w", pady=8)
 
-    def mon_cols_changed(self):
-        self.settings["mon_cols"] = _int(self.mon_cols_var.get(), 3, 1, 8)
-        save_settings(self.settings)
-        self.mon_last_layout = None
-        self.update_monitor()
-
-    def mon_on_cfg(self, e):
-        self.mon_canvas.itemconfigure(self.mon_win, width=e.width)
-        self.mon_last_layout = None
-        self.update_monitor()
-        self.mon_fix_scroll()
-
-    def mon_fix_scroll(self):
-        ch, ih = self.mon_canvas.winfo_height(), self.mon_inner.winfo_reqheight()
-        self.mon_canvas.configure(scrollregion=(0, 0, self.mon_canvas.winfo_width(), max(ch, ih)))
-        if ih <= ch:
-            self.mon_canvas.yview_moveto(0)
-
-    def pid_uid(self, pid):
-        for uid, p in self.procs.items():
-            if p.pid == pid:
-                return uid
-        return None
-
-    def mon_close(self, pid):
-        uid = self.pid_uid(pid)
-        if uid is not None:
-            self.stop_uid(uid)
-        else:
-            self.log("[PID %d] Roblox closed" % pid)
-        subprocess.run(["taskkill", "/PID", str(pid), "/F"], capture_output=True, creationflags=NO_WINDOW)
-
-    def mon_minimize(self, pid):
-        hwnd = self.mon_hwnd.get(pid)
-        if hwnd:
-            ctypes.windll.user32.ShowWindow(hwnd, 6)  # SW_MINIMIZE
-
-    def mon_resize(self, pid):
-        # puts this one window to the size from the Layout settings (custom size: into a free cell, other
-        # windows stay where they are; fit-to-grid: the grid depends on the window count, so all are re-fitted)
-        hwnd = self.mon_hwnd.get(pid)
-        if not hwnd:
-            self.log("[PID %d] window not found yet." % pid)
-            return
-        self.bg(lambda: self.lay_arrange_work(only={hwnd}), self.lay_arranged)
-
-    def mon_focus(self, pid):
-        hwnd = self.mon_hwnd.get(pid)
-        if not hwnd:
-            return
-        user32 = ctypes.windll.user32
-        if user32.IsIconic(hwnd):
-            user32.ShowWindow(hwnd, 9)  # SW_RESTORE
-        user32.keybd_event(0x12, 0, 0, 0)  # tap Alt so Windows allows the focus switch
-        user32.SetForegroundWindow(hwnd)
-        user32.keybd_event(0x12, 0, 2, 0)
-
-    def update_monitor(self):
-        if self.current_tab != "monitor" or not hasattr(self, "mon_inner"):
-            return
-        pids = sorted(self.stats, key=lambda p: (self.mon_start.get(p, 0), p))
-        for pid in list(self.mon_cards):
-            if pid not in self.stats or not self.mon_cards[pid].winfo_exists():
-                card = self.mon_cards.pop(pid)
-                if card.winfo_exists():
-                    card.destroy()
-                self.mon_last_layout = None
-        for pid in pids:
-            if pid not in self.mon_cards:
-                self.mon_cards[pid] = MonCard(self.mon_inner, pid, self)
-                self.mon_last_layout = None
-        cols = _int(self.mon_cols_var.get(), 3, 1, 8)
-        if self.mon_last_layout != (cols, tuple(pids)):
-            self.mon_last_layout = (cols, tuple(pids))
-            if pids:
-                self.mon_empty.grid_remove()
-            else:
-                self.mon_empty.grid()
-            # a fixed number of equal columns: every card fills its column, so they shrink with the window
-            for c in range(24):
-                self.mon_inner.grid_columnconfigure(c, weight=1 if c < cols else 0, uniform="moncol" if c < cols else "")
-            for i, pid in enumerate(pids):
-                self.mon_cards[pid].grid(row=i // cols, column=i % cols, padx=5, pady=(0, 10), sticky="new")
-        for pid in pids:
-            self.mon_cards[pid].refresh()
-
-    # ----- presets -----
-    # ----- presets -----
-    PRE_OPT_DEFAULTS = {"arrange_after": True, "close_first": False, "rejoin_exact": False}
-
-    def build_presets_page(self):
-        f = self.new_scroll_page("presets", "Presets", "Save your whole setup - accounts, games, window layout and "
-                                                      "settings - and start it again with one click.")
-        po = dict(self.PRE_OPT_DEFAULTS, **(self.settings.get("preset_opts") or {}))
-        self.settings["preset_opts"] = po
-        self.pre_arrange = tk.BooleanVar(value=bool(po["arrange_after"]))
-        self.pre_close = tk.BooleanVar(value=bool(po["close_first"]))
-        self.pre_rejoin = tk.BooleanVar(value=bool(po["rejoin_exact"]))
-        self.pre_startup = tk.StringVar(value=self.settings.get("startup_preset") or "(none)")
-        self.pre_sel_idx = None
-        self.pre_cards = []
-        if not hasattr(self, "pre_av_cache"):
-            self.pre_av_cache, self.pre_img_cache = {}, {}
-
-        self.section(f, "Save what is running now", first=True)
-        row = tk.Frame(f, bg=BG2)
-        row.pack(anchor="w", pady=(0, 2))
-        mklabel(row, "Preset name").pack(side="left", padx=(0, 12))
-        mkentry(row, self.preset_name, 30).pack(side="left")
-        mkbtn(row, "Save as preset", self.save_preset, "accent", padx=18).pack(side="left", padx=10)
-        InfoIcon(row, "Saves every account that is running right now (in the order they were started), the game each "
-                      "one is in, the window layout (Layout tab) and the launch delay / priority.\n"
-                      "If nothing is running, the accounts selected on the left are saved instead.").pack(side="left")
-        self.hint(f, "Saves the running accounts, their games, window positions and settings.")
-
-        self.section(f, "Your presets")
-        rf = RFrame(f, height=300)
-        rf.pack(fill="x")
-        rf.pack_propagate(False)
-        self.pre_sb = ttk.Scrollbar(rf.inner, orient="vertical", style="Slim.Vertical.TScrollbar")
-        self.pre_sb.pack(side="right", fill="y", padx=(4, 0))
-        self.pre_canvas = tk.Canvas(rf.inner, bg=rf.fill, highlightthickness=0, bd=0, yscrollcommand=self.pre_sb.set,
-                                    yscrollincrement=40)
-        self.pre_canvas.pack(side="left", fill="both", expand=True)
-        self.pre_sb.config(command=self.pre_canvas.yview)
-        self.pre_inner = tk.Frame(self.pre_canvas, bg=rf.fill)
-        self.pre_win = self.pre_canvas.create_window((0, 0), window=self.pre_inner, anchor="nw")
-        self.pre_inner.bind("<Configure>", lambda _e: self.pre_fix())
-        self.pre_canvas.bind("<Configure>", lambda e: (self.pre_canvas.itemconfigure(self.pre_win, width=e.width), self.pre_fix()))
-        brow = tk.Frame(f, bg=BG2)
-        brow.pack(anchor="w", pady=(8, 0))
-        mkbtn(brow, "Run", self.run_preset, "accent", padx=24).pack(side="left")
-        mkbtn(brow, "New...", lambda: self.edit_preset(None)).pack(side="left", padx=(8, 0))
-        mkbtn(brow, "Edit...", self.edit_selected_preset).pack(side="left", padx=8)
-        mkbtn(brow, "Update", self.update_preset).pack(side="left")
-        mkbtn(brow, "Details", self.preset_details).pack(side="left", padx=8)
-        mkbtn(brow, "Delete", self.delete_preset, "danger").pack(side="left")
-        InfoIcon(brow, "Run: starts the saved accounts in the saved order.\nNew: builds a preset from any accounts of the "
-                       "account list - they do not have to be running.\nEdit: name, picture and accounts of the preset.\n"
-                       "Update: replaces the selected preset with what is running now.\nDetails: shows what is inside.\n"
-                       "Delete: removes it.").pack(side="left", padx=8)
-        self.hint(f, "Run starts everything exactly like it was saved. Double-click a preset to edit it.")
-
-        self.section(f, "Options")
-        self.check_line(f, "Rejoin the exact same servers (Job ID)", self.pre_rejoin, self.on_preset_opts,
-                        "On: every account goes back to the exact server it was in when the preset was saved "
-                        "(this fails if that server has closed).\nOff: it joins the same game on any server.",
-                        "Off = join the same game, on any server (servers close after a while).")
-
-        def startup_combo(r):
-            self.pre_startup_cb = mkcombo(r, self.pre_startup, ["(none)"], 28, self.on_startup_change)
-            self.pre_startup_cb.pack(side="left")
-
-        self.line(f, "Run at startup", startup_combo,
-                  "Pick a preset and it starts by itself a few seconds after Account Manager opens.")
-        self.hint(f, "Runs a preset by itself every time Account Manager starts.")
-        self.check_line(f, "Arrange the windows after launching", self.pre_arrange, self.on_preset_opts,
-                        "When the last account has started, the saved window layout is applied.",
-                        "Uses the layout stored in the preset.")
-        self.check_line(f, "Close all running Roblox windows first", self.pre_close, self.on_preset_opts,
-                        "Before a preset starts, every Roblox client that is running is closed.",
-                        "Off: running accounts stay open.")
-        self.refresh_presets()
-
-    def on_preset_opts(self):
-        self.settings["preset_opts"] = {"arrange_after": bool(self.pre_arrange.get()),
-                                        "close_first": bool(self.pre_close.get()),
-                                        "rejoin_exact": bool(self.pre_rejoin.get())}
-        save_settings(self.settings)
-
-    def on_startup_change(self):
-        name = self.pre_startup.get()
-        self.settings["startup_preset"] = "" if name == "(none)" else name
-        save_settings(self.settings)
-
-    def run_startup_preset(self):
-        name = self.settings.get("startup_preset")
-        if not name or self.launching:
-            return
-        for i, p in enumerate(self.settings["presets"]):
-            if p["name"] == name:
-                self.log("Starting preset '%s' (run at startup)." % name)
-                self.start_preset(i, auto=True)
-                return
-        self.log("Startup preset '%s' no longer exists." % name)
-
-    def pre_fix(self):
-        try:
-            ch, ih = self.pre_canvas.winfo_height(), self.pre_inner.winfo_reqheight()
-            self.pre_canvas.configure(scrollregion=(0, 0, self.pre_canvas.winfo_width(), max(ch, ih)))
-            if ih <= ch:
-                self.pre_canvas.yview_moveto(0)
-        except (AttributeError, tk.TclError):
-            pass
-
-    def pre_avatar(self, uid, size):
-        raw = self.avatar_pil.get(uid)
-        if raw is None or ImageTk is None:
-            return None
-        key = (uid, size, id(raw))
-        img = self.pre_av_cache.get(key)
-        if img is None:
-            from PIL import ImageDraw
-            im = raw.resize((size, size), Image.LANCZOS)
-            big = size * 4
-            mask = Image.new("L", (big, big), 0)
-            ImageDraw.Draw(mask).ellipse((0, 0, big - 1, big - 1), fill=255)
-            mask = mask.resize((size, size), Image.LANCZOS)
-            out = Image.new("RGBA", (size, size), (0, 0, 0, 0))
-            out.paste(im, (0, 0), mask)
-            img = self.pre_av_cache[key] = ImageTk.PhotoImage(out)
-        return img
-
-    def pre_thumb(self, fname, size):
-        if not fname or Image is None or ImageTk is None:
-            return None
-        key = (fname, size)
-        img = self.pre_img_cache.get(key)
-        if img is None:
-            try:
-                with open(os.path.join(PRESET_IMG_DIR, fname), "rb") as fh:
-                    img = ImageTk.PhotoImage(make_round_icon(fh.read(), size, 12))
-            except Exception:
-                return None
-            self.pre_img_cache[key] = img
-        return img
-
-    def import_preset_image(self, path):
-        im = Image.open(path).convert("RGBA")
-        w, h = im.size
-        s = min(w, h)
-        x, y = (w - s) // 2, (h - s) // 2
-        im = im.crop((x, y, x + s, y + s)).resize((256, 256), Image.LANCZOS)
-        os.makedirs(PRESET_IMG_DIR, exist_ok=True)
-        fname = uuid.uuid4().hex + ".png"
-        im.save(os.path.join(PRESET_IMG_DIR, fname))
-        return fname
-
-    def drop_preset_image(self, fname):
-        if not fname or any(p.get("image") == fname for p in self.settings["presets"]):
-            return
-        for k in [k for k in self.pre_img_cache if k[0] == fname]:
-            del self.pre_img_cache[k]
-        try:
-            os.remove(os.path.join(PRESET_IMG_DIR, fname))
-        except OSError:
-            pass
-
-    def pre_redraw_soon(self):
-        if getattr(self, "_pre_redraw_job", None):
-            return
-
-        def go():
-            self._pre_redraw_job = None
-            if self.current_tab == "presets":
-                self.refresh_presets()
-            elif self.current_tab == "layout":
-                for row in list(self.lay_rows.values()):
-                    row.redraw()
-        self._pre_redraw_job = self.root.after(300, go)
-
-    def pre_pick(self, i):
-        self.pre_sel_idx = i
-        for c in self.pre_cards:
-            c.set_sel(c.idx == i)
-
-    def pre_edit_open(self, i):
-        self.pre_pick(i)
-        self.edit_preset(i)
-
-    def refresh_presets(self):
-        try:
-            pos = self.pre_canvas.yview()[0]
-            for c in self.pre_inner.winfo_children():
-                c.destroy()
-        except (AttributeError, tk.TclError):
-            return
-        names = {a["id"]: a["name"] for a in self.accounts}
-        presets = self.settings["presets"]
-        if self.pre_sel_idx is not None and self.pre_sel_idx >= len(presets):
-            self.pre_sel_idx = None
-        self.pre_cards = []
-        for i, p in enumerate(presets):
-            card = PresetCard(self.pre_inner, self, i, p, names, self.pre_pick, self.pre_edit_open)
-            card.pack(fill="x", pady=2)
-            self.pre_cards.append(card)
-        if not presets:
-            empty_state(self.pre_inner, "No presets yet", "Use New... to build one from your accounts.").pack(
-                fill="x", padx=4, pady=12)
-        self.pre_inner.update_idletasks()
-        self.pre_fix()
-        self.pre_canvas.yview_moveto(pos)
-        if hasattr(self, "pre_startup_cb"):
-            names_ = [p["name"] for p in presets]
-            self.pre_startup_cb.configure(values=["(none)"] + names_)
-            if self.pre_startup.get() not in ["(none)"] + names_:
-                self.pre_startup.set("(none)")
-                self.on_startup_change()
-
-    def preset_sel(self):
-        if self.pre_sel_idx is None or self.pre_sel_idx >= len(self.settings["presets"]):
-            self.log("Select a preset in the list first.")
-            return None
-        return self.pre_sel_idx
-
-    def edit_selected_preset(self):
-        i = self.preset_sel()
-        if i is not None:
-            self.edit_preset(i)
-
-    def edit_preset(self, i=None):
-        if not self.accounts:
-            self.log("Add some accounts first.")
-            return
-        presets = self.settings["presets"]
-        old = presets[i] if i is not None else None
-        dlg = tk.Toplevel(self.root, bg=BG2)
-        dlg.title("Edit preset" if old else "New preset")
-        dlg.transient(self.root)
-        dlg.geometry("480x620")
-        dlg.minsize(420, 460)
-        name_var = tk.StringVar(value=old["name"] if old else "")
-        state = {"image": old.get("image") if old else None, "new_image": None}
-        old_ids = (old.get("accounts") or []) if old else []
-        checked = {a["id"]: tk.BooleanVar(value=(a["id"] in old_ids) if old else (a["id"] in self.sel))
-                   for a in self.accounts}
-
-        top = tk.Frame(dlg, bg=BG2)
-        top.pack(fill="x", padx=16, pady=(14, 6))
-        mklabel(top, "Name").grid(row=0, column=0, sticky="w", padx=(0, 12), pady=4)
-        mkentry(top, name_var, 30).grid(row=0, column=1, sticky="w")
-        mklabel(top, "Picture").grid(row=1, column=0, sticky="w", padx=(0, 12), pady=4)
-        prow = tk.Frame(top, bg=BG2)
-        prow.grid(row=1, column=1, sticky="w")
-        prev = tk.Label(prow, bg=BG2, fg=FG_DIM, font=FONT_S, width=8, height=3, text="No picture")
-        prev.pack(side="left")
-
-        def set_preview():
-            img = self.pre_thumb(state["image"], 56)
-            if img is not None:
-                prev.configure(image=img, text="", width=56, height=56)
-                prev.image = img
-            else:
-                prev.configure(image="", text="No picture", width=8, height=3)
-                prev.image = None
-
-        def choose_image():
-            if Image is None:
-                messagebox.showinfo("Picture", "Pictures need Pillow: pip install pillow", parent=dlg)
-                return
-            path = filedialog.askopenfilename(parent=dlg, title="Choose a picture", filetypes=[
-                ("Images", "*.png *.jpg *.jpeg *.gif *.bmp *.webp"), ("All files", "*.*")])
-            if not path:
-                return
-            try:
-                fname = self.import_preset_image(path)
-            except Exception as e:
-                messagebox.showinfo("Picture", "Could not open this picture: %s" % e, parent=dlg)
-                return
-            if state["new_image"]:
-                try:
-                    os.remove(os.path.join(PRESET_IMG_DIR, state["new_image"]))
-                except OSError:
-                    pass
-            state["image"] = state["new_image"] = fname
-            set_preview()
-
-        def clear_image():
-            state["image"] = None
-            set_preview()
-
-        mkbtn(prow, "Choose...", choose_image, padx=10, pady=4).pack(side="left", padx=(10, 6))
-        mkbtn(prow, "Remove", clear_image, padx=10, pady=4).pack(side="left")
-        set_preview()
-
-        head = tk.Frame(dlg, bg=BG2)
-        head.pack(fill="x", padx=16, pady=(10, 4))
-        count_lbl = mklabel(head, "", dim=True, font=FONT_S)
-        mklabel(head, "Accounts", font=FONT_B, fg=ACCENT_TXT).pack(side="left")
-        count_lbl.pack(side="right")
-
-        def upd_count():
-            count_lbl.config(text="%d selected" % sum(1 for v in checked.values() if v.get()))
-
-        body = tk.Frame(dlg, bg=BG2)
-        body.pack(fill="both", expand=True, padx=16)
-        sb = ttk.Scrollbar(body, orient="vertical", style="Slim.Vertical.TScrollbar")
-        sb.pack(side="right", fill="y", padx=(4, 0))
-        cv = tk.Canvas(body, bg=BG3, highlightthickness=0, bd=0, yscrollcommand=sb.set)
-        cv.pack(side="left", fill="both", expand=True)
-        sb.config(command=cv.yview)
-        inner = tk.Frame(cv, bg=BG3)
-        win = cv.create_window((0, 0), window=inner, anchor="nw")
-        inner.bind("<Configure>", lambda _e: cv.configure(scrollregion=(0, 0, cv.winfo_width(), inner.winfo_reqheight())))
-        cv.bind("<Configure>", lambda e: cv.itemconfigure(win, width=e.width))
-        dlg.bind("<MouseWheel>", lambda ev: cv.yview_scroll(-1 if ev.delta > 0 else 1, "units")
-                 if inner.winfo_reqheight() > cv.winfo_height() else None)
-        for a in self.accounts:
-            row = tk.Frame(inner, bg=BG3)
-            row.pack(fill="x", padx=6, pady=2)
-            img = self.pre_avatar(a["id"], 28)
-            av = tk.Label(row, bg=BG3, image=img if img is not None else "", width=28 if img is not None else 4)
-            av.image = img
-            av.pack(side="left", padx=(2, 6))
-            cb = tk.Checkbutton(row, text="%s   @%s" % (a.get("display") or a["name"], a["name"]), variable=checked[a["id"]],
-                                command=upd_count, bg=BG3, fg=FG, selectcolor=BG, activebackground=BG3, activeforeground=FG,
-                                highlightthickness=0, bd=0, font=FONT, anchor="w")
-            cb.pack(side="left", fill="x", expand=True)
-            av.bind("<Button-1>", lambda _e, u=a["id"]: (checked[u].set(not checked[u].get()), upd_count()))
-        upd_count()
-
-        tools = tk.Frame(dlg, bg=BG2)
-        tools.pack(fill="x", padx=16, pady=(8, 0))
-
-        def set_all(v):
-            for var in checked.values():
-                var.set(v)
-            upd_count()
-
-        def from_left():
-            for u, var in checked.items():
-                var.set(u in self.sel)
-            upd_count()
-
-        mkbtn(tools, "All", lambda: set_all(True), padx=10, pady=4).pack(side="left")
-        mkbtn(tools, "None", lambda: set_all(False), padx=10, pady=4).pack(side="left", padx=6)
-        mkbtn(tools, "Selected on the left", from_left, padx=10, pady=4).pack(side="left")
-        mklabel(dlg, "Launch order: the order of the preset, new accounts follow the account list.\n"
-                     "A new preset uses the game and layout currently set on the left.",
-                dim=True, font=FONT_S, justify="left").pack(anchor="w", padx=16, pady=(8, 0))
-
-        def finish(saved):
-            if not saved and state["new_image"]:
-                try:
-                    os.remove(os.path.join(PRESET_IMG_DIR, state["new_image"]))
-                except OSError:
-                    pass
-            dlg.destroy()
-
-        def save():
-            ids_on = {u for u, v in checked.items() if v.get()}
-            if not ids_on:
-                messagebox.showinfo("Preset", "Tick at least one account.", parent=dlg)
-                return
-            name = name_var.get().strip() or (old["name"] if old else "Preset %d" % (len(presets) + 1))
-            keep = [u for u in old_ids if u in ids_on]
-            order = keep + [a["id"] for a in self.accounts if a["id"] in ids_on and a["id"] not in keep]
-            clash = [p for p in presets if p["name"] == name and p is not old]
-            if clash and not messagebox.askyesno("Preset exists", "A preset called '%s' already exists. Replace it?" % name,
-                                                 parent=dlg):
-                return
-            if old:
-                if self.settings.get("startup_preset") == old["name"] and name != old["name"]:
-                    self.settings["startup_preset"] = name
-                    self.pre_startup.set(name)
-                prev_img = old.get("image")
-                old["runs"] = {u: r for u, r in (old.get("runs") or {}).items() if u in order}
-                old.update(name=name, accounts=order, image=state["image"])
-                target = old
-            else:
-                target = self.build_preset(name, order)
-                target["image"] = state["image"]
-                prev_img = None
-                presets.append(target)
-            self.settings["presets"] = [p for p in presets if p is target or p["name"] != name]
-            for p in clash:
-                self.drop_preset_image(p.get("image"))
-            if prev_img and prev_img != state["image"]:
-                self.drop_preset_image(prev_img)
-            if state["new_image"] and state["new_image"] != state["image"]:
-                try:
-                    os.remove(os.path.join(PRESET_IMG_DIR, state["new_image"]))
-                except OSError:
-                    pass
-            save_settings(self.settings)
-            self.pre_sel_idx = self.settings["presets"].index(target)
-            self.refresh_presets()
-            self.log("Preset saved: %s (%d account(s))." % (name, len(order)))
-            dlg.destroy()
-
-        btns = tk.Frame(dlg, bg=BG2)
-        btns.pack(fill="x", padx=16, pady=14)
-        mkbtn(btns, "Save", save, "accent", padx=24).pack(side="right")
-        mkbtn(btns, "Cancel", lambda: finish(False)).pack(side="right", padx=8)
-        dlg.protocol("WM_DELETE_WINDOW", lambda: finish(False))
-        try:
-            dlg.wait_visibility()
-            dlg.grab_set()
-        except tk.TclError:
-            pass
-
-    def build_preset(self, name, ids=None):
-        # snapshot of what is running (or selected) + launch fields + layout + settings
-        if ids is None:
-            alive = self.alive_procs()
-            ids = sorted(alive, key=lambda u: self.started.get(u, 0))
-            if not ids:
-                ids = [a["id"] for a in self.selected_accounts()]
-                if not ids:
-                    self.log("Nothing to save: start some accounts or select them on the left first.")
-                    return None
-                self.log("No accounts are running - saving the %d selected account(s) instead." % len(ids))
-        runs = {}
-        for uid in ids:
-            w = self.wanted.get(uid)
-            if not w:
-                continue
-            params, desc = dict(w[0]), w[1]
-            runs[uid] = {"params": params, "desc": desc}
-        return {
-            "name": name, "saved": time.time(), "accounts": ids, "runs": runs,
-            "mode": self.mode.get(), "place": self.place.get(), "job": self.job.get(),
-            "private": self.private.get(), "player": self.player.get(),
-            "layout": dict(self.settings.get("layout") or {}), "delay": self.get_delay(),
-            "priority": self.priority.get(), "auto_prio": bool(self.auto_prio.get()),
-        }
-
-    def save_preset(self):
-        name = self.preset_name.get().strip() or "Preset %d" % (len(self.settings["presets"]) + 1)
-        preset = self.build_preset(name)
-        if not preset:
-            return
-        old = [p for p in self.settings["presets"] if p["name"] == name]
-        if old and not messagebox.askyesno("Preset exists", "A preset called '%s' already exists. Replace it?" % name):
-            return
-        self.settings["presets"] = [p for p in self.settings["presets"] if p["name"] != name] + [preset]
-        save_settings(self.settings)
-        self.refresh_presets()
-        self.log("Preset saved: %s (%d account(s))." % (name, len(preset["accounts"])))
-
-    def update_preset(self):
-        i = self.preset_sel()
-        if i is None:
-            return
-        name = self.settings["presets"][i]["name"]
-        if not messagebox.askyesno("Update preset", "Replace '%s' with what is running now?" % name):
-            return
-        preset = self.build_preset(name)
-        if preset:
-            preset["image"] = self.settings["presets"][i].get("image")
-            self.settings["presets"][i] = preset
-            save_settings(self.settings)
-            self.refresh_presets()
-            self.log("Preset updated: %s (%d account(s))." % (name, len(preset["accounts"])))
-
-    def rename_preset(self):
-        i = self.preset_sel()
-        if i is None:
-            return
-        p = self.settings["presets"][i]
-        new = simpledialog.askstring("Rename preset", "New name:", initialvalue=p["name"], parent=self.root)
-        new = (new or "").strip()
-        if not new or new == p["name"]:
-            return
-        if any(q["name"] == new for q in self.settings["presets"]):
-            self.log("A preset called '%s' already exists." % new)
-            return
-        if self.settings.get("startup_preset") == p["name"]:
-            self.settings["startup_preset"] = new
-            self.pre_startup.set(new)
-        p["name"] = new
-        save_settings(self.settings)
-        self.refresh_presets()
-
-    def delete_preset(self):
-        i = self.preset_sel()
-        if i is None:
-            return
-        name = self.settings["presets"][i]["name"]
-        if not messagebox.askyesno("Delete preset", "Delete '%s'?" % name):
-            return
-        img = self.settings["presets"][i].get("image")
-        del self.settings["presets"][i]
-        self.drop_preset_image(img)
-        self.pre_sel_idx = None
-        save_settings(self.settings)
-        self.refresh_presets()
-
-    def preset_details(self):
-        i = self.preset_sel()
-        if i is None:
-            return
-        p = self.settings["presets"][i]
-        names = {a["id"]: a["name"] for a in self.accounts}
-        ids = p.get("accounts") or []
-        lines = ["Saved: %s" % (time.strftime("%Y-%m-%d %H:%M", time.localtime(p["saved"])) if p.get("saved") else "-"),
-                 "", "Accounts (%d), in launch order:" % len(ids)]
-        for n, u in enumerate(ids, 1):
-            run = (p.get("runs") or {}).get(u)
-            lines.append("  %d. %s%s" % (n, names.get(u, "(deleted account)"), "  -  " + run["desc"] if run else ""))
-        if not ids:
-            lines.append("  (none saved - the accounts selected on the left are used)")
-        if not p.get("runs"):
-            lines += ["", "Game: %s %s" % (p.get("mode", "game"), p.get("place") or p.get("private") or p.get("player") or "")]
-        lay = p.get("layout")
-        if lay:
-            lay = dict(LAYOUT_DEFAULTS, **lay)
-            size = "custom %d \u00d7 %d" % (lay["w"], lay["h"]) if lay["size_mode"] == "custom" else "fit to the grid"
-            lines += ["", "Layout: monitor %d, %s, %s, gap %d, margin %d" % (
-                lay["monitor"] + 1, "%d columns" % lay["cols"] if lay["cols"] else "automatic columns", size,
-                lay["gap"], lay["margin"])]
-        lines += ["Delay between accounts: %s s" % p.get("delay", "-"),
-                  "Priority: %s%s" % (p.get("priority", "-"), "" if p.get("auto_prio") else " (not applied)")]
-        messagebox.showinfo("Preset: %s" % p["name"], "\n".join(lines))
-
-    def run_preset(self):
-        i = self.preset_sel()
-        if i is not None:
-            self.start_preset(i)
-
-    def start_preset(self, i, auto=False):
-        if self.launching:
-            self.log("A launch is already in progress.")
-            return
-        p = self.settings["presets"][i]
-        ids = [u for u in (p.get("accounts") or []) if self.find(u)]
-        missing = len(p.get("accounts") or []) - len(ids)
-        if missing:
-            self.log("%d saved account(s) no longer exist and are skipped." % missing)
-        if not p.get("accounts"):
-            ids = [a["id"] for a in self.selected_accounts()]
-        if not ids:
-            self.log("This preset has no accounts to start (select accounts on the left for an old-style preset).")
-            return
-        if not auto and not self.multi.active and not self.pre_close.get() and not messagebox.askyesno(
-                "Multi not active", "Multi is NOT active, new clients will close the old ones. Launch anyway?"):
-            return
-        # load the saved setup into the app
-        self.mode.set(p.get("mode", "game"))
-        self.place.set(p.get("place", ""))
-        self.job.set(p.get("job", ""))
-        self.private.set(p.get("private", ""))
-        self.player.set(p.get("player", ""))
-        if p.get("delay") is not None:
-            self.delay.set(str(p["delay"]))
-        if p.get("priority") in PRIORITIES:
-            self.priority.set(p["priority"])
-            self.auto_prio.set(bool(p.get("auto_prio")))
-            self.settings["priority"], self.settings["auto_priority"] = self.priority.get(), bool(self.auto_prio.get())
-        if p.get("layout"):
-            self.lay_apply_cfg(p["layout"])
-        save_settings(self.settings)
-        self.sel = set(ids)
-        self.after_select()
-        prio = self.priority.get() if self.auto_prio.get() else None
-        if self.pre_close.get():
-            kill_roblox()
-            self.wanted.clear()
-            self.procs.clear()
-            self.refresh_list()
-        self.launching = True
-        self.log("Running preset '%s' (%d account(s))..." % (p["name"], len(ids)))
-        threading.Thread(target=self.preset_worker, args=(p, ids, self.get_delay(), prio, self.pre_close.get(),
-                                                          self.pre_arrange.get(), self.pre_rejoin.get()),
-                         daemon=True).start()
-
-    def preset_worker(self, p, ids, delay, prio, closed, arrange_after, rejoin):
-        gen = self.launch_gen
-        names = {a["id"]: a["name"] for a in self.accounts}
-        fields = (p.get("mode", "game"), p.get("place", ""), p.get("job", ""), p.get("private", ""), p.get("player", ""))
-        runs = p.get("runs") or {}
-        if not rejoin and fields[0] == "server":
-            fields = ("game",) + fields[1:]     # a saved server id is only used with 'Rejoin the exact same servers'
-        try:
-            if closed:
-                time.sleep(2)
-                self.q.put(self.restart_multi)
-                time.sleep(1.5)
-            try:
-                apply_roblox_settings(self.settings.get("perf"))
-            except Exception:
-                pass
-            base = None
-            for n, uid in enumerate(ids):
-                if self.launch_gen != gen:
-                    self.log("Launch cancelled.")
-                    return
-                run = runs.get(uid)
-                if run:
-                    params, desc = run["params"], run["desc"]
-                    if params.get("request") == "RequestGameJob" and not rejoin:
-                        params = {"request": "RequestGame", "placeId": params.get("placeId")}
-                        desc = "place %s" % params["placeId"]
-                else:
-                    if base is None:
-                        base = resolve_launch(*fields)
-                    params, desc = base[0], base[1]
-                self.launch_one(uid, params, desc, prio, names.get(uid, uid), manual=True, gen=gen)
-                if n < len(ids) - 1 and not self.launch_wait(delay, gen):
-                    self.log("Launch cancelled.")
-                    return
-            if arrange_after and p.get("layout"):
-                time.sleep(max(2.0, int(self.settings["layout"].get("wait_ms", 1500)) / 1000.0))
-                cnt, _r = self.lay_arrange_work()
-                self.log("Preset layout applied to %d window(s)." % cnt)
-                self.q.put(self.lay_refresh)
-        except Exception as e:
-            self.log("ERROR: %s" % e)
-        finally:
-            self.log("Preset finished.")
-            self.launching = False
-
-    # ----- perf -----
-    def new_scroll_page(self, key, title, subtitle=""):
-        page = tk.Frame(self.page_area, bg=BG2)
-        self.pages[key] = page
-        outer = tk.Frame(page, bg=BG2)
-        outer.pack(fill="both", expand=True, padx=8, pady=4)
-        mklabel(outer, title, font=FONT_H).pack(anchor="w")
-        accent_line(outer).pack(anchor="w", pady=(3, 4))
-        if subtitle:
-            mklabel(outer, subtitle, dim=True).pack(anchor="w", pady=(2, 8))
-        body = tk.Frame(outer, bg=BG2)
-        body.pack(fill="both", expand=True)
-        sb = ttk.Scrollbar(body, orient="vertical", style="Slim.Vertical.TScrollbar")
-        sb.pack(side="right", fill="y", padx=(4, 0))
-        cv = tk.Canvas(body, bg=BG2, highlightthickness=0, bd=0, yscrollcommand=sb.set)
-        cv.pack(side="left", fill="both", expand=True)
-        sb.config(command=cv.yview)
-        inner = tk.Frame(cv, bg=BG2)
-        win = cv.create_window((0, 0), window=inner, anchor="nw")
-
-        def fix(_e=None):
-            ch, ih = cv.winfo_height(), inner.winfo_reqheight()
-            cv.configure(scrollregion=(0, 0, cv.winfo_width(), max(ch, ih)))
-            if ih <= ch:
-                cv.yview_moveto(0)
-
-        inner.bind("<Configure>", fix)
-        cv.bind("<Configure>", lambda e: (cv.itemconfigure(win, width=e.width), fix()))
-        self.scroll_areas.append((cv, inner))
-        return inner
-
-    @staticmethod
-    def section(parent, text, first=False):
-        head = tk.Frame(parent, bg=BG2)
-        head.pack(anchor="w", fill="x", pady=(2 if first else 20, 8))
-        tk.Frame(head, bg=ACCENT, width=6, height=6).pack(side="left", padx=(2, 8), pady=(2, 0))
-        mklabel(head, text, font=("Segoe UI Semibold", 10), fg=FG).pack(side="left")
-        tk.Frame(head, bg=BORDER, height=1).pack(side="left", fill="x", expand=True, padx=(12, 6), pady=(4, 0))
-
-    @staticmethod
-    def hint(parent, text):
-        mklabel(parent, text, dim=True, font=FONT_S).pack(anchor="w", padx=(3, 0), pady=(2, 10))
-
-    def line(self, parent, label, build, tip):
-        # one row: label  <widget>  (i)
-        row = tk.Frame(parent, bg=BG2)
-        row.pack(anchor="w", pady=(2, 0))
-        mklabel(row, label).pack(side="left", padx=(0, 12))
-        build(row)
-        InfoIcon(row, tip).pack(side="left", padx=8)
-        return row
-
-    def check_line(self, parent, text, var, cmd, tip, hint):
-        row = tk.Frame(parent, bg=BG2)
-        row.pack(anchor="w", pady=(2, 0))
-        cb = mkcheck(row, text, var, cmd)
-        cb.pack(side="left")
-        InfoIcon(row, tip).pack(side="left", padx=8)
-        self.hint(parent, hint)
-        return cb
-
-    def build_perf_page(self):
-        f = self.new_scroll_page("perf", "Performance",
-                                 "Keep many Roblox clients light: memory, frame rate, graphics and priority.")
-        pc = dict(PERF_DEFAULTS, **(self.settings.get("perf") or {}))
-        if pc.get("aa") == "Off":
-            pc["aa"] = "1x"
-        self.settings["perf"] = pc
-        self.mem_auto = tk.BooleanVar(value=bool(pc["mem_auto"]))
-        self.mem_pct = tk.StringVar(value=str(pc["mem_pct"]))
-        self.mem_every = tk.StringVar(value=str(pc["mem_every"]))
-        self.mem_trim = tk.BooleanVar(value=bool(pc["mem_trim"]))
-        self.mem_cache = tk.BooleanVar(value=bool(pc["mem_cache"]))
-        self.mem_modified = tk.BooleanVar(value=bool(pc["mem_modified"]))
-        self.fps_var = tk.StringVar(value=str(pc["fps"]))
-        self.g_mute = tk.BooleanVar(value=bool(pc["mute"]))
-        self.g_preset = tk.StringVar(value=pc["preset"])
-        self.g_gq = tk.StringVar(value=pc["gq"])
-        self.g_tex = tk.StringVar(value=pc["tex"])
-        self.g_aa = tk.StringVar(value=pc["aa"])
-        self.g_grass = tk.BooleanVar(value=bool(pc["grass"]))
-        self.g_union = tk.BooleanVar(value=bool(pc["union"]))
-        self.g_light = tk.BooleanVar(value=bool(pc["light"]))
-        self.g_sky = tk.BooleanVar(value=bool(pc["sky"]))
-        self.g_api = tk.StringVar(value=pc["api"])
-        self.g_frm_on = tk.BooleanVar(value=bool(pc["frm_on"]))
-        self.g_dpi = tk.BooleanVar(value=bool(pc["dpi"]))
-        self.g_frm = tk.StringVar(value=str(pc["frm"]))
-        self.g_mesh_on = tk.BooleanVar(value=bool(pc["mesh_on"]))
-        self.g_mesh = tk.StringVar(value=str(pc["mesh"]))
-        self.mem_status = tk.StringVar(value="")
-        self.thr_on = tk.BooleanVar(value=bool(pc["thr_on"]))
-        self.thr_cpu = tk.StringVar(value=str(pc["thr_cpu"]))
-        self.eff_on = tk.BooleanVar(value=bool(pc["eff_on"]))
-
-        # ---- efficiency mode
-        self.section(f, "Efficiency mode", first=True)
-        self.check_line(f, "Efficiency mode for all Roblox clients (like in Task Manager)", self.eff_on,
-                        self.on_eff_change,
-                        "The same as Efficiency mode in the Windows 11 Task Manager: the client runs on efficient "
-                        "cores at a low clock speed, with low CPU priority and low memory priority.\n"
-                        "Works on Windows 10 (1709+) and 11.",
-                        "Covers every Roblox client, also ones started later. Turn it off and they get normal settings back.")
-        row = tk.Frame(f, bg=BG2)
-        row.pack(anchor="w", pady=(2, 0))
-        mkbtn(row, "Check clients", self.check_clients).pack(side="left")
-        InfoIcon(row, "Writes into the activity log what priority every running Roblox client has now and whether "
-                      "Windows lets this app change it.").pack(side="left", padx=8)
-        self.hint(f, "Shows the real state of every running client in the activity log.")
-
-        # ---- memory
-        self.section(f, "Memory (RAM)")
-        self.ram_lbl = mklabel(f, "", font=FONT_B)
-        self.ram_lbl.pack(anchor="w", pady=(0, 6))
-        self.ram_bar = MeterBar(f)
-        self.ram_bar.pack(fill="x", pady=(0, 12))
-        row = tk.Frame(f, bg=BG2)
-        row.pack(anchor="w")
-        mkbtn(row, "Clean memory now", self.clean_now, "accent", padx=20, pady=8).pack(side="left")
-        InfoIcon(row, "Asks Windows to give back memory that programs are not really using.\n"
-                      "Roblox clients and everything else keep running.").pack(side="left", padx=10)
-        self.hint(f, "Frees RAM right away (asks for administrator permission once).")
-
-        row = tk.Frame(f, bg=BG2)
-        row.pack(anchor="w")
-        mkcheck(row, "Clean automatically when RAM use goes over", self.mem_auto, self.on_mem_change).pack(side="left")
-        mkspin(row, self.mem_pct, 30, 99, self.on_mem_change, 4).pack(side="left", padx=(10, 4))
-        mklabel(row, "%", dim=True).pack(side="left")
-        InfoIcon(row, "When used RAM goes over this percentage the memory is cleaned automatically.").pack(side="left", padx=10)
-        self.hint(f, "Checks every second; cleans at most once a minute.")
-
-        row = tk.Frame(f, bg=BG2)
-        row.pack(anchor="w")
-        mklabel(row, "Also every (minutes)").pack(side="left", padx=(0, 12))
-        mkspin(row, self.mem_every, 0, 1440, self.on_mem_change, 5).pack(side="left")
-        InfoIcon(row, "Cleans on a timer even if RAM is not full. 0 = no timer.").pack(side="left", padx=10)
-        self.hint(f, "Optional extra clean on a timer (0 = off).")
-        mklabel(f, "", textvariable=self.mem_status, dim=True, font=FONT_S).pack(anchor="w", padx=(3, 0), pady=(0, 12))
-
-        self.check_line(f, "Trim running programs (working sets)", self.mem_trim, self.on_mem_change,
-                        "Every program is asked to give back memory it is not using right now.\nIt takes it again if needed.",
-                        "The biggest effect: programs give back memory they are not using.")
-        self.check_line(f, "Empty the system file cache", self.mem_cache, self.on_mem_change,
-                        "Clears the file cache and the standby list.\nNeeds administrator permission.",
-                        "Frees memory Windows keeps for recently used files.")
-        self.check_line(f, "Flush modified pages", self.mem_modified, self.on_mem_change,
-                        "Writes memory that waits to be saved to disk and frees it.\nNeeds administrator permission.",
-                        "Writes changed memory to disk so it can be reused.")
-
-        # ---- priority
-        self.section(f, "CPU priority")
-        row = tk.Frame(f, bg=BG2)
-        row.pack(anchor="w", pady=(0, 4))
-        mklabel(row, "Process priority").pack(side="left", padx=(0, 12))
-        ttk.Combobox(row, textvariable=self.priority, state="readonly", width=14, values=list(PRIORITIES)).pack(side="left")
-        InfoIcon(row, "Lower priority = your PC stays responsive while many clients run.").pack(side="left", padx=8)
-        mkbtn(row, "Apply to running clients", self.apply_priority, "accent").pack(side="left", padx=(4, 0))
-        mkcheck(f, "Apply automatically after launch", self.auto_prio, self.save_perf).pack(anchor="w", pady=(4, 0))
-        self.hint(f, "Minimized Roblox windows usually render even less.")
-
-        # ---- low-load mode
-        self.section(f, "Low-load mode (AFK farming)")
-        row = tk.Frame(f, bg=BG2)
-        row.pack(anchor="w", pady=(0, 4))
-        mkbtn(row, "Minimal load: apply everything", self.minimal_load, "accent", padx=20, pady=8).pack(side="left")
-        InfoIcon(row, "FPS cap 10, lowest graphics and the low-load mode below with a 15% CPU cap.\n"
-                      "Best for clients that only stand in a game.").pack(side="left", padx=10)
-        self.check_line(f, "Keep all Roblox clients light (works for clients started by anyone)", self.thr_on,
-                        self.on_thr_change,
-                        "Adds one shared CPU limit on top of Efficiency mode (which it also turns on for every client).",
-                        "Checked every second, so clients started later are covered too.")
-        self.line(f, "Max CPU for ALL clients together (%)",
-                  lambda r: mkspin(r, self.thr_cpu, 5, 100, self.on_thr_change, 5).pack(side="left"),
-                  "A hard limit shared by all clients, as a share of your whole CPU. 100 = no limit.\n"
-                  "Lower = quieter PC, but the games run at a lower frame rate.")
-        self.hint(f, "Hard limit for all clients together (100 = off).")
-
-        # ---- graphics
-        self.section(f, "Roblox graphics")
-        self.line(f, "Preset", lambda r: mkcombo(r, self.g_preset, [P_DEFAULT, P_LIGHT, P_LOW, P_LOWEST, P_CUSTOM],
-                                                 44, self.on_preset).pack(side="left"),
-                  "Fills in all the settings below with one click. Changing any of them switches to Custom.")
-        self.hint(f, "Quick settings that fill in everything below.")
-        self.line(f, "FPS limit", lambda r: mkspin(r, self.fps_var, 0, 1000, self.on_gfx_custom, 5).pack(side="left"),
-                  "Every Roblox window is limited to this many frames per second. Lower = less CPU and GPU.\n"
-                  "10-30 is plenty for AFK.")
-        self.hint(f, "0 = off. Applies to clients started after the change - restart running ones.")
-        self.check_line(f, "Start without sound", self.g_mute, self.on_gfx_custom,
-                        "Sets the Roblox master volume to 0 for clients started from now on. Turning it off puts the "
-                        "old volume back.", "Silent clients. Restart running ones to apply.")
-        self.line(f, "Graphics quality", lambda r: mkcombo(r, self.g_gq, GQ_OPTS, 22, self.on_gfx_custom).pack(side="left"),
-                  "Roblox quality level 1-10.")
-        self.hint(f, "Lower = less GPU and CPU work.")
-        self.line(f, "Texture quality", lambda r: mkcombo(r, self.g_tex, TEX_OPTS, 22, self.on_gfx_custom).pack(side="left"),
-                  "Resolution of textures.")
-        self.hint(f, "Lower = less video memory and RAM.")
-        self.line(f, "Anti-aliasing", lambda r: mkcombo(r, self.g_aa, AA_OPTS, 22, self.on_gfx_custom).pack(side="left"),
-                  "Smooths jagged edges at the cost of GPU power.")
-        self.hint(f, "Smooths jagged edges; 1x (off) is cheaper.")
-        self.check_line(f, "Mesh detail", self.g_mesh_on, self.on_gfx_custom,
-                        "Limits how detailed far-away meshes are. Lower levels can make meshes disappear.",
-                        "Lower detail = less GPU work; very low can hide meshes.")
-        self.line(f, "Mesh level (1 lowest - 5 highest)",
-                  lambda r: mkspin(r, self.g_mesh, 1, 5, self.on_gfx_custom, 5).pack(side="left"),
-                  "5 = Roblox default (nothing is changed). Used only when Mesh detail is on.")
-        self.check_line(f, "FRM quality override", self.g_frm_on, self.on_gfx_custom,
-                        "Forces the quality level Roblox's render manager (FRM) uses.",
-                        "Overrides the automatic quality level.")
-        self.line(f, "FRM level (1 lowest - 21 highest)",
-                  lambda r: mkspin(r, self.g_frm, 1, 21, self.on_gfx_custom, 5).pack(side="left"),
-                  "Used only when FRM quality override is on.")
-        self.check_line(f, "Remove grass", self.g_grass, self.on_gfx_custom,
-                        "Grass is not drawn.", "No grass in games that have it.")
-        self.check_line(f, "Lowest detail for distant union parts", self.g_union, self.on_gfx_custom,
-                        "Union (CSG) parts far away use their simplest shape.",
-                        "Distant union (CSG) parts use their cheapest model.")
-        self.check_line(f, "Plain grey sky", self.g_sky, self.on_gfx_custom,
-                        "Replaces the sky with a flat grey one.", "Plain sky instead of the default one (tiny effect).")
-        self.check_line(f, "Preserve rendering quality with display scaling", self.g_dpi, self.on_gfx_custom,
-                        "Stops Roblox from lowering render quality when Windows display scaling is above 100%.",
-                        "Sharper picture on scaled displays; costs a little GPU.")
-        self.line(f, "Graphics API", lambda r: mkcombo(r, self.g_api, API_OPTS, 22, self.on_gfx_custom).pack(side="left"),
-                  "Which rendering back-end Roblox uses.")
-        self.hint(f, "Can change CPU use; may crash on some PCs.")
-        self.section(f, "Custom FastFlags")
-        mklabel(f, "Your own FastFlags as JSON: type or paste them here. They are saved as soon as the JSON is valid and "
-                   "written to Roblox at every launch. Roblox ignores flags that are not on its allowlist.",
-                dim=True, font=FONT_S, wraplength=640, justify="left").pack(anchor="w", pady=(0, 6))
-        tf = tk.Frame(f, bg=BG2)
-        tf.pack(anchor="w", fill="x")
-        self.flags_box = tk.Text(tf, bg=BG3, fg=FG, insertbackground=FG, relief="flat", font=MONO, height=12, width=78,
-                                 undo=True, wrap="none", highlightthickness=1, highlightbackground=BORDER,
-                                 highlightcolor=ACCENT, padx=8, pady=6)
-        fsb = ttk.Scrollbar(tf, orient="vertical", command=self.flags_box.yview, style="Slim.Vertical.TScrollbar")
-        self.flags_box.configure(yscrollcommand=fsb.set)
-        self.flags_box.pack(side="left", fill="x", expand=True)
-        fsb.pack(side="left", fill="y", padx=(4, 0))
-        self._flags_job, self._flags_loading = None, False
-        self.flags_status = mklabel(f, "", dim=True, font=FONT_S)
-        self.flags_status.pack(anchor="w", pady=(4, 4))
-        row = tk.Frame(f, bg=BG2)
-        row.pack(anchor="w", pady=(0, 4))
-        mkbtn(row, "Browse Roblox flags", self.flags_browse, "accent", padx=16).pack(side="left", padx=(0, 6))
-        mkbtn(row, "Import JSON", self.flags_import).pack(side="left", padx=6)
-        mkbtn(row, "Export JSON", self.flags_export).pack(side="left", padx=6)
-        InfoIcon(row, "Browse lists the flags Roblox currently sets; pick one and it is added to the box. "
-                      "A flag with a ? in the list is not on the allowlist I know, so Roblox may ignore it.").pack(side="left", padx=8)
-        self.flags_load_text()
-        self.flags_box.bind("<<Modified>>", self.flags_modified)
-        row = tk.Frame(f, bg=BG2)
-        row.pack(anchor="w", pady=(4, 0))
-        mkbtn(row, "Restore Roblox defaults", self.restore_gfx, "danger", padx=40, pady=8).pack(side="left")
-        InfoIcon(row, "Removes everything this app wrote to Roblox's settings.").pack(side="left", padx=10)
-        self.hint(f, "Go back to Roblox's own settings.")
-        mklabel(f, "Graphics and FPS settings apply to clients you start after changing them. "
-                   "Roblox may ignore some settings after its updates.", dim=True, font=FONT_S,
-                wraplength=640, justify="left").pack(anchor="w", pady=(0, 24))
-        self.on_mem_change()
-
-    # ---- memory logic
-    @staticmethod
-    def _int(var, default, lo, hi):
-        try:
-            return max(lo, min(hi, int(float(var.get()))))
-        except (ValueError, tk.TclError):
-            return default
-
-    def on_mem_change(self, *_a):
-        cfg = {
-            "auto": bool(self.mem_auto.get()), "pct": self._int(self.mem_pct, 80, 30, 99),
-            "every": self._int(self.mem_every, 0, 0, 1440), "trim": bool(self.mem_trim.get()),
-            "cache": bool(self.mem_cache.get()), "modified": bool(self.mem_modified.get()),
-        }
-        if cfg != self.mem_cfg:
-            self.mem_cfg = cfg
-            self.mem_timer_start = time.time()
-            pc = self.settings["perf"]
-            pc.update(mem_auto=cfg["auto"], mem_pct=cfg["pct"], mem_every=cfg["every"], mem_trim=cfg["trim"],
-                      mem_cache=cfg["cache"], mem_modified=cfg["modified"])
-            save_settings(self.settings)
-        if cfg["auto"] or cfg["every"] > 0:
-            self.prewarm_helper()
-        self.set_mem_status()
-
-    def set_mem_status(self):
-        c = self.mem_cfg
-        parts = []
-        if c["auto"]:
-            parts.append("Auto-clean is on (above %d%%)." % c["pct"])
-        elif c["every"] > 0:
-            parts.append("Auto-clean by RAM is off.")
-        else:
-            parts.append("Auto-clean is off.")
-        if c["every"] > 0:
-            parts.append("Timer: every %d min." % c["every"])
-        if self.last_clean:
-            t, freed = self.last_clean
-            parts.append("Last clean %s, freed %s." % (time.strftime("%H:%M:%S", time.localtime(t)),
-                                                       comma("%.2f GB" % (freed / 1024.0)) if freed >= 1024
-                                                       else "%d MB" % freed))
-        self.mem_status.set("  ".join(parts))
-
-    def update_ram_label(self):
-        if not hasattr(self, "ram_lbl") or self.current_tab != "perf":
-            return
-        pct, used, total, _free = ram_info()
-        rb = sum(m for _c, m in self.stats.values()) / 1024.0
-        self.ram_lbl.config(text=comma("RAM in use right now: %d%%  (%.2f GB of %.2f GB)  -  Roblox: %.2f GB"
-                                       % (pct, used, total, rb)))
-        try:
-            self.ram_bar.set(pct / 100.0, rb / total if total else 0.0)
-        except (AttributeError, tk.TclError):
-            pass
-
-    def clean_now(self):
-        if self.cleaning:
-            return
-        self.log("Cleaning memory...")
-        threading.Thread(target=self.run_clean, args=(dict(self.mem_cfg), False), daemon=True).start()
-
-    def helper_request(self, req, timeout=40):
-        port, token = self.helper
-        sk = socket.create_connection(("127.0.0.1", port), timeout=3)
-        try:
-            sk.settimeout(timeout)
-            sk.sendall((json.dumps(dict(req, token=token)) + "\n").encode())
-            data = b""
-            while not data.endswith(b"\n"):
-                chunk = sk.recv(4096)
-                if not chunk:
-                    break
-                data += chunk
-            return json.loads(data.decode() or "{}")
-        finally:
-            sk.close()
-
+class Cleaner:
+    # memory cleaning and its administrator helper are taken from the old App class
     def ensure_helper(self):
         with _HELPER_LOCK:
             return self._ensure_helper()
-
-    def prewarm_helper(self):
-        # asks for administrator permission now (while the user is at the PC) instead of during an AFK auto-clean
-        if getattr(self, "_helper_pending", False) or self.helper or self.helper_denied or is_admin():
-            return
-        self._helper_pending = True
-
-        def work():
-            try:
-                self.ensure_helper()
-            finally:
-                self._helper_pending = False
-
-        self.bg(work)
 
     def _ensure_helper(self):
         # The administrator helper is started once (one UAC prompt) and then reused
@@ -8559,6 +4791,36 @@ class App:
         self.helper = None
         return False
 
+    def helper_request(self, req, timeout=40):
+        port, token = self.helper
+        sk = socket.create_connection(("127.0.0.1", port), timeout=3)
+        try:
+            sk.settimeout(timeout)
+            sk.sendall((json.dumps(dict(req, token=token)) + "\n").encode())
+            data = b""
+            while not data.endswith(b"\n"):
+                chunk = sk.recv(4096)
+                if not chunk:
+                    break
+                data += chunk
+            return json.loads(data.decode() or "{}")
+        finally:
+            sk.close()
+
+    def prewarm_helper(self):
+        # asks for administrator permission now (while the user is at the PC) instead of during an AFK auto-clean
+        if getattr(self, "_helper_pending", False) or self.helper or self.helper_denied or is_admin():
+            return
+        self._helper_pending = True
+
+        def work():
+            try:
+                self.ensure_helper()
+            finally:
+                self._helper_pending = False
+
+        self.bg(work)
+
     def run_clean(self, cfg, auto):
         if self.cleaning:
             return
@@ -8592,621 +4854,1225 @@ class App:
         finally:
             self.cleaning = False
 
-    def set_last_clean(self, t, freed):
-        self.last_clean = (t, freed)
-        self.set_mem_status()
 
-    def mem_loop(self):
-        last_auto = 0.0
-        self.mem_timer_start = time.time()
-        while not self.stopping:
-            time.sleep(1)
-            try:
-                c = self.mem_cfg
-                if not c or self.cleaning:
-                    continue
-                now = time.time()
-                if c["auto"] and now - last_auto >= 60 and ram_info()[0] >= c["pct"]:
-                    last_auto = now
-                    self.run_clean(dict(c), True)
-                elif c["every"] > 0 and now - self.mem_timer_start >= c["every"] * 60:
-                    self.mem_timer_start = now
-                    self.run_clean(dict(c), True)
-            except Exception:
-                pass
+    def __init__(self, window):
+        self.window, self.q = window, WindowQueue(window)
+        self.helper, self.helper_denied, self.cleaning, self.last = None, False, False, None
 
-    # ---- graphics logic
-    def on_preset(self):
-        pr = GFX_PRESETS.get(self.g_preset.get())
-        if pr:
-            self.g_gq.set(pr["gq"])
-            self.g_tex.set(pr["tex"])
-            self.g_aa.set(pr["aa"])
-            self.g_grass.set(pr["grass"])
-            self.g_union.set(pr["union"])
-            self.g_light.set(pr["light"])
-            self.g_sky.set(pr["sky"])
-            self.g_api.set(pr["api"])
-            self.g_frm_on.set(False)
-            self.g_mesh_on.set(False)
-            self.g_dpi.set(False)
-        self.schedule_gfx()
+    def log(self, text):
+        self.window.log(text)
 
-    def on_gfx_custom(self):
-        self.g_preset.set(P_CUSTOM)
-        self.schedule_gfx()
+    def bg(self, work):
+        self.window.background(work)
 
-    def schedule_gfx(self):
-        if self._gfx_job:
-            self.root.after_cancel(self._gfx_job)
-        self._gfx_job = self.root.after(600, self.apply_gfx_now)
+    def set_last_clean(self, when, freed):
+        self.last = (when, freed)
 
-    def gfx_cfg(self):
-        return {
-            "fps": self._int(self.fps_var, 0, 0, 1000), "mute": bool(self.g_mute.get()), "preset": self.g_preset.get(), "gq": self.g_gq.get(),
-            "tex": self.g_tex.get(), "aa": self.g_aa.get(), "grass": bool(self.g_grass.get()),
-            "union": bool(self.g_union.get()), "light": bool(self.g_light.get()), "sky": bool(self.g_sky.get()),
-            "api": self.g_api.get(),
-            "frm_on": bool(self.g_frm_on.get()), "frm": self._int(self.g_frm, 1, 1, 21),
-            "mesh_on": bool(self.g_mesh_on.get()), "mesh": self._int(self.g_mesh, 5, 1, 5), "dpi": bool(self.g_dpi.get()),
-        }
 
-    def apply_gfx_now(self):
-        self._gfx_job = None
-        self.settings["perf"].update(self.gfx_cfg())
-        save_settings(self.settings)
-        cfg = dict(self.settings["perf"])
-        cur_keys = sorted((self.settings["perf"].get("custom_flags") or {}).keys())
+class MacroDialog(QDialog):
+    # UI only: recording and playback come from MacroEngine
+    def __init__(self, window):
+        super().__init__(window)
+        self.window, self.engine, self.hk, self.alive = window, MacroEngine(), None, True
+        cfg = window.settings.get("macro") or {}
+        self.setWindowTitle("Macro recorder - Ready")
+        col = QVBoxLayout(self)
+        col.setSizeConstraint(QLayout.SetFixedSize)
 
-        def done(n):
-            self.settings["perf"]["custom_written"] = cur_keys
-            save_settings(self.settings)
-            self.log("Roblox settings saved for %d install(s). They apply to clients started from now on." % n)
-        self.bg(lambda: apply_roblox_settings(cfg), done)
+        def note(layout, text):
+            label = QLabel(text, wordWrap=True)
+            label.setFixedWidth(360)
+            label.setStyleSheet("color: #8a91a6")
+            layout.addWidget(label)
+            return label
 
-    # ---- custom FastFlags (a JSON text box in the Preferences tab)
-    @staticmethod
-    def parse_flag_value(text):
-        t = str(text).strip()
-        if t.lower() == "true":
-            return True
-        if t.lower() == "false":
-            return False
+        note(col, "Record your mouse and keyboard and play it back, like TinyTask. "
+                  "The hotkeys also work while a game has the focus.")
+        bar = QHBoxLayout()
+        col.addLayout(bar)
+        buttons = []
+        for text, slot in (("Open...", self.open_file), ("Save...", self.save_file),
+                           ("Record", lambda: self.toggle_record(True)), ("Play", self.toggle_play),
+                           ("Small", self.toggle_small)):
+            b = QPushButton(text, autoDefault=False, objectName="danger" if text == "Record" else "")
+            b.clicked.connect(lambda _=False, f=slot: f())
+            bar.addWidget(b)
+            buttons.append(b)
+        self.rec_btn, self.play_btn, self.small_btn = buttons[2:]
+        self.hint = note(col, "")
+        self.body = QWidget()
+        form = QFormLayout(self.body)
+        form.setContentsMargins(0, 0, 0, 0)
+        col.addWidget(self.body)
+
+        def heading(text):
+            form.addRow(QLabel("<b style='color:#a9c0ff'>%s</b>" % text))
+
+        def field(title, key, default, tip):
+            edit = QLineEdit(str(cfg.get(key, default)))
+            edit.setToolTip(tip)
+            edit.textChanged.connect(lambda _: self.save_cfg())
+            form.addRow(title, edit)
+            return edit
+
+        def check(title, key, default, tip):
+            box = QCheckBox(title)
+            box.setChecked(bool(cfg.get(key, default)))
+            box.setToolTip(tip)
+            box.toggled.connect(lambda _: self.save_cfg())
+            form.addRow(box)
+            return box
+
+        def combo(title, key, default):
+            box = QComboBox()
+            box.addItems(MACRO_HOTKEYS)
+            box.setCurrentText(cfg.get(key, default))
+            box.currentTextChanged.connect(lambda _: self.rebind())
+            form.addRow(title, box)
+            return box
+
+        heading("Playback")
+        self.speed = field("Playback speed (x)", "speed", "1.00",
+                           "1 = real speed, 2 = twice as fast, 0.5 = half speed.")
+        self.times = field("Play (times)", "times", "1", "How many times the recording is played.")
+        self.forever = check("Repeat until stopped", "forever", False, "Ignores the number of times.")
+        self.pause = field("Pause between (ms)", "pause", "0", "Wait between two repeats (milliseconds).")
+        heading("Recording")
+        self.moves = check("Record mouse movement", "moves", True,
+                           "Off = only clicks, scrolling and keys are recorded.")
+        self.hires = check("High-resolution mouse movement", "hires", True,
+                           "Records every single mouse movement (smoother, bigger files).")
+        heading("Hotkeys (work in other windows)")
+        self.rec_key = combo("Record hotkey", "rec_key", MACRO_HOTKEYS[0])
+        self.play_key = combo("Play hotkey", "play_key", MACRO_HOTKEYS[1])
+        self.top = check("Stay on top", "top", False, "Keeps this small window above other windows.")
+        self.top.toggled.connect(self.on_top)
+        self.hide_busy = check("Hide this window while recording or playing", "hide", False,
+                               "Out of the way while it runs - stop with the hotkey.")
+        self.finished.connect(lambda _: self.shutdown())
+        self.on_top(self.top.isChecked())
+        self.rebind()
+
+    def save_cfg(self):
+        self.window.save_value(None, "macro", {
+            "speed": self.speed.text(), "times": self.times.text(), "forever": self.forever.isChecked(),
+            "pause": self.pause.text(), "moves": self.moves.isChecked(), "hires": self.hires.isChecked(),
+            "rec_key": self.rec_key.currentText(), "play_key": self.play_key.currentText(),
+            "top": self.top.isChecked(), "hide": self.hide_busy.isChecked()})
+
+    def on_top(self, on):
+        shown = self.isVisible()
+        self.setWindowFlag(Qt.WindowStaysOnTopHint, on)
+        if shown:
+            self.show()
+
+    def stop_hotkeys(self):
+        if self.hk:
+            self.hk.stop()
+            self.hk.join(1.5)
+            self.hk = None
+
+    def rebind(self):
+        self.stop_hotkeys()
+        keys = {}
+        for n, (title, box, slot) in enumerate((("Record", self.rec_key, self.toggle_record),
+                                                ("Play", self.play_key, self.toggle_play)), 1):
+            mods, vk = parse_hotkey(box.currentText())
+            keys[n] = (mods, vk, lambda f=slot: self.window.bus.run.emit(f),
+                       "%s: %s" % (title, box.currentText()))
+        self.hk = HotkeyThread(keys, self.window.log)
+        self.hk.start()
+        self.hint.setText("Press Record or %s to start recording, or open a saved macro."
+                          % self.rec_key.currentText())
+        self.save_cfg()
+
+    def set_status(self, text):
+        self.setWindowTitle("Macro recorder - " + text)
+
+    def ready(self):
+        self.set_status("Ready (%d events)" % len(self.engine.events))
+
+    def refresh_buttons(self):
+        self.rec_btn.setText("Stop" if self.engine.recording else "Record")
+        self.play_btn.setText("Stop" if self.engine.playing else "Play")
+
+    def toggle_record(self, from_button=False):
+        if not self.alive or self.engine.playing:
+            return
+        if self.engine.recording:
+            vks = [parse_hotkey(box.currentText())[1] for box in (self.rec_key, self.play_key)]
+            self.engine.stop_record(vks, from_button)
+            self.show()
+            self.ready()
+        elif not self.engine.start_record(self.moves.isChecked(), self.hires.isChecked()):
+            return self.set_status("Could not start recording")
+        else:
+            self.set_status("Recording...")
+            if self.hide_busy.isChecked():
+                self.hide()
+        self.refresh_buttons()
+
+    def toggle_play(self):
+        if not self.alive or self.engine.recording:
+            return
+        if self.engine.playing:
+            return self.engine.stop_evt.set()
+        if not self.engine.events:
+            return self.set_status("Nothing recorded yet")
         try:
-            return int(t)
+            speed = max(0.05, min(100.0, float(self.speed.text().replace(",", "."))))
         except ValueError:
-            return t
+            speed = 1.0
+        times = _int(self.times.text(), 1, 1, 1000000)
+        pause = _int(self.pause.text(), 0, 0, 3600000)
+        if self.engine.play(speed, times, self.forever.isChecked(), pause,
+                            lambda: self.window.bus.run.emit(self.on_play_done)):
+            self.set_status("Playing...")
+            self.refresh_buttons()
+            if self.hide_busy.isChecked():
+                self.hide()
 
-    @staticmethod
-    def flag_text(v):
-        return ("True" if v else "False") if isinstance(v, bool) else str(v)
+    def on_play_done(self):
+        if self.alive:
+            self.show()
+            self.ready()
+            self.refresh_buttons()
 
-    def flag_store(self):
-        pc = self.settings.setdefault("perf", {})
-        if not isinstance(pc.get("custom_flags"), dict):
-            pc["custom_flags"] = {}
-        return pc["custom_flags"]
+    def toggle_small(self):
+        small = not self.body.isHidden()
+        self.body.setVisible(not small)
+        self.hint.setVisible(not small)
+        self.small_btn.setText("Full" if small else "Small")
 
-    def flags_clean(self, data):
-        # {name: value} from the user -> (valid flags, number of skipped entries)
-        out, bad = {}, 0
-        for k, v in data.items():
-            k = str(k).strip()
-            if not re.fullmatch(r"[A-Za-z0-9_]+", k) or isinstance(v, (dict, list)) or v is None:
-                bad += 1
-                continue
-            if isinstance(v, float):
-                v = str(v)
-            if isinstance(v, str):
-                v = self.parse_flag_value(v)
-            out[k] = v
-        return out, bad
-
-    def flags_json(self, items=None):
-        items = self.flag_store() if items is None else items
-        return json.dumps({k: self.flag_text(v) for k, v in sorted(items.items())}, indent=4) if items else ""
-
-    def flags_load_text(self):
-        # shows the saved flags in the box
-        self._flags_loading = True
+    def open_file(self):
+        if self.engine.recording or self.engine.playing:
+            return
+        os.makedirs(MACRO_DIR, exist_ok=True)
+        path, _ = QFileDialog.getOpenFileName(self, "Open macro", MACRO_DIR,
+                                              "Macro (*.json);;All files (*.*)")
+        if not path:
+            return
         try:
-            self.flags_box.delete("1.0", "end")
-            self.flags_box.insert("1.0", self.flags_json())
-            self.flags_box.edit_modified(False)
-        finally:
-            self._flags_loading = False
-        n = len(self.flag_store())
-        self.flags_status.config(text="%d flag(s) saved." % n if n else "No custom flags yet.", fg=FG_DIM)
+            self.engine.events = load_macro_file(path)
+        except (OSError, ValueError) as e:
+            return QMessageBox.critical(self, "Macro recorder", "Cannot open macro: %s" % e)
+        self.ready()
 
-    def flags_modified(self, _e=None):
-        if self._flags_loading or not self.flags_box.edit_modified():
+    def save_file(self):
+        if not self.engine.events:
+            return QMessageBox.information(self, "Macro recorder",
+                                           "Nothing to save yet. Record something first.")
+        os.makedirs(MACRO_DIR, exist_ok=True)
+        path, _ = QFileDialog.getSaveFileName(self, "Save macro", MACRO_DIR, "Macro (*.json)")
+        if not path:
             return
-        self.flags_box.edit_modified(False)
-        if self._flags_job:
-            self.root.after_cancel(self._flags_job)
-        self._flags_job = self.root.after(700, self.flags_text_apply)
-
-    def flags_parse_text(self):
-        txt = self.flags_box.get("1.0", "end").strip()
-        if not txt:
-            return {}, None
+        if not path.lower().endswith(".json"):
+            path += ".json"
         try:
-            data = json.loads(txt)
-        except ValueError as e:
-            return None, str(e)
-        if not isinstance(data, dict):
-            return None, 'it must be an object like {"Name": "Value"}'
-        return data, None
-
-    def flags_text_apply(self):
-        self._flags_job = None
-        data, err = self.flags_parse_text()
-        if err:
-            self.flags_status.config(text="Invalid JSON, not saved yet: %s" % err, fg=RED)
-            return
-        clean, bad = self.flags_clean(data)
-        store = self.flag_store()
-        store.clear()
-        store.update(clean)
-        save_settings(self.settings)
-        self.schedule_gfx()
-        self.flags_status.config(text="%d flag(s) saved.%s" % (len(clean), ("  %d skipped (bad name or value)." % bad) if bad else ""),
-                                 fg=GREEN)
-
-    def flags_add(self, items):
-        # adds flags to the box text (merging with what is typed there); returns how many were added
-        if self._flags_job:
-            self.root.after_cancel(self._flags_job)
-            self._flags_job = None
-        data, err = self.flags_parse_text()
-        if err:
-            messagebox.showwarning("Custom FastFlags", "Fix the JSON in the box first: %s" % err)
-            return 0
-        cur, _bad = self.flags_clean(data)
-        new, bad = self.flags_clean(items)
-        cur.update(new)
-        store = self.flag_store()
-        store.clear()
-        store.update(cur)
-        save_settings(self.settings)
-        self.schedule_gfx()
-        self.flags_load_text()
-        return len(new)
-
-    def flags_import(self):
-        d = tk.Toplevel(self.root, bg=BG2)
-        d.title("Import JSON")
-        d.geometry("520x360")
-        d.transient(self.root)
-        d.grab_set()
-        box = tk.Text(d, bg=BG3, fg=FG, insertbackground=FG, relief="flat", font=MONO, height=12,
-                      highlightthickness=1, highlightbackground=BORDER)
-        box.pack(fill="both", expand=True, padx=14, pady=(14, 6))
-        box.insert("1.0", '{\n    "FFlagDebugSkyGray": "True"\n}')
-
-        def from_file():
-            p = filedialog.askopenfilename(parent=d, filetypes=[("JSON", "*.json"), ("All files", "*.*")])
-            if p:
-                try:
-                    with open(p, "r", encoding="utf-8") as fh:
-                        txt = fh.read()
-                except OSError as e:
-                    messagebox.showerror("Import", str(e), parent=d)
-                    return
-                box.delete("1.0", "end")
-                box.insert("1.0", txt)
-
-        def ok():
-            try:
-                data = json.loads(box.get("1.0", "end"))
-                if not isinstance(data, dict):
-                    raise ValueError('it must be an object like {"Name": "Value"}')
-            except ValueError as e:
-                messagebox.showerror("Import JSON", "Not valid JSON: %s" % e, parent=d)
-                return
-            n = self.flags_add(data)
-            self.log("Custom FastFlags: %d imported." % n)
-            d.destroy()
-        rowb = tk.Frame(d, bg=BG2)
-        rowb.pack(pady=10)
-        mkbtn(rowb, "From file...", from_file).pack(side="left", padx=6)
-        mkbtn(rowb, "OK", ok, "accent", padx=22).pack(side="left", padx=6)
-        mkbtn(rowb, "Cancel", d.destroy).pack(side="left", padx=6)
-
-    def flags_export(self):
-        data, err = self.flags_parse_text()
-        clean = self.flags_clean(data)[0] if not err else self.flag_store()
-        text = self.flags_json(clean) or "{}"
-        d = tk.Toplevel(self.root, bg=BG2)
-        d.title("Export JSON")
-        d.geometry("520x360")
-        d.transient(self.root)
-        box = tk.Text(d, bg=BG3, fg=FG, insertbackground=FG, relief="flat", font=MONO, height=12,
-                      highlightthickness=1, highlightbackground=BORDER)
-        box.pack(fill="both", expand=True, padx=14, pady=(14, 6))
-        box.insert("1.0", text)
-
-        def copy():
-            self.root.clipboard_clear()
-            self.root.clipboard_append(text)
-
-        def save():
-            p = filedialog.asksaveasfilename(parent=d, defaultextension=".json", filetypes=[("JSON", "*.json")],
-                                             initialfile="fastflags.json")
-            if p:
-                with open(p, "w", encoding="utf-8") as fh:
-                    fh.write(text)
-        rowb = tk.Frame(d, bg=BG2)
-        rowb.pack(pady=10)
-        mkbtn(rowb, "Copy", copy, "accent", padx=22).pack(side="left", padx=6)
-        mkbtn(rowb, "Save to file...", save).pack(side="left", padx=6)
-        mkbtn(rowb, "Close", d.destroy).pack(side="left", padx=6)
-
-    def flags_browse(self):
-        old = getattr(self, "flags_dlg", None)
-        if old is not None and old.winfo_exists():
-            old.deiconify()
-            old.lift()
-            return
-        d = tk.Toplevel(self.root, bg=BG2)
-        self.flags_dlg = d
-        d.title("Flags Roblox currently sets")
-        d.geometry("820x560")
-        d.minsize(600, 380)
-        d.transient(self.root)
-        bq = tk.StringVar()
-        data = {"flags": {}}
-        tp = tk.Frame(d, bg=BG2)
-        tp.pack(fill="x", padx=14, pady=(12, 6))
-        mklabel(tp, "Search").pack(side="left")
-        mkentry(tp, bq, 30).pack(side="left", padx=8)
-        st = mklabel(tp, "Loading...", dim=True, font=FONT_S)
-        st.pack(side="right")
-        bb = tk.Frame(d, bg=BG2)
-        bb.pack(side="bottom", fill="x", padx=14, pady=10)
-        bt = tree_box(d, columns=("name", "value", "ok", "note"), show="headings", selectmode="extended")
-        for c, t, w in (("name", "Name", 330), ("value", "Roblox value", 90), ("ok", "Allowed", 60), ("note", "What it does", 260)):
-            bt.heading(c, text=t)
-            bt.column(c, width=w, anchor="center" if c == "ok" else "w")
-
-        def fill(*_a):
-            bt.delete(*bt.get_children())
-            want = bq.get().strip().lower()
-            n = 0
-            for k in sorted(data["flags"]):
-                if want in k.lower() or want in FLAG_NOTES.get(k, "").lower():
-                    bt.insert("", "end", iid=k, values=(k, self.flag_text(data["flags"][k]),
-                                                        "\u2713" if k in KNOWN_ALLOWED_FLAGS else "?",
-                                                        FLAG_NOTES.get(k, "no description available")))
-                    n += 1
-                    if n >= 3000:
-                        break
-            st.config(text="%d of %d shown" % (n, len(data["flags"])))
-
-        def done(flags):
-            if d.winfo_exists():
-                data["flags"] = flags
-                fill()
-
-        def failed():
-            if d.winfo_exists():
-                st.config(text="Could not load the list (no internet?)")
-
-        def run():
-            try:
-                r = requests.get(FLAGS_URL, headers=UA, timeout=20)
-                r.raise_for_status()
-                js = r.json()
-                flags = js.get("applicationSettings", js) if isinstance(js, dict) else {}
-                res = {k: v for k, v in flags.items() if isinstance(k, str)}
-            except Exception:
-                self.q.put(failed)
-                return
-            self.q.put(lambda: done(res))
-        threading.Thread(target=run, daemon=True).start()
-
-        def add_sel(_e=None):
-            items = {k: data["flags"][k] for k in bt.selection() if k in data["flags"]}
-            if items:
-                n = self.flags_add(items)
-                st.config(text="%d added to the box" % n)
-        bq.trace_add("write", fill)
-        bt.bind("<Double-1>", add_sel)
-        mkbtn(bb, "Add selected to the box", add_sel, "accent", padx=20).pack(side="left")
-        mkbtn(bb, "Close", d.destroy).pack(side="right")
-        mklabel(bb, "Double-click also adds. This is the list Roblox sets on its servers; it has no descriptions.",
-                dim=True, font=FONT_S).pack(side="left", padx=12)
-
-    def restore_gfx(self):
-        d = PERF_DEFAULTS
-        self.fps_var.set(str(d["fps"]))
-        self.g_mute.set(d["mute"])
-        self.g_preset.set(d["preset"])
-        self.g_gq.set(d["gq"])
-        self.g_tex.set(d["tex"])
-        self.g_aa.set(d["aa"])
-        self.g_grass.set(d["grass"])
-        self.g_union.set(d["union"])
-        self.g_light.set(d["light"])
-        self.g_sky.set(d["sky"])
-        self.g_api.set(d["api"])
-        self.g_frm_on.set(d["frm_on"])
-        self.g_frm.set(str(d["frm"]))
-        self.g_mesh_on.set(d["mesh_on"])
-        self.g_mesh.set(str(d["mesh"]))
-        self.g_dpi.set(d["dpi"])
-        self.apply_gfx_now()
-
-    def on_thr_change(self, *_a):
-        pc = self.settings["perf"]
-        pc.update(thr_on=bool(self.thr_on.get()), thr_cpu=self._int(self.thr_cpu, 20, 5, 100),
-                  thr_eco=True, thr_idle=True, thr_mem=True)
-        save_settings(self.settings)
-        self.throttle.done.clear()
-        self.bg(self.throttle_tick)
-
-    def minimal_load(self):
-        self.fps_var.set("10")
-        self.g_preset.set(P_LOWEST)
-        self.on_preset()
-        self.thr_on.set(True)
-        self.thr_cpu.set("15")
-        self.on_thr_change()
-        self.log("Minimal load set. Restart running clients so the FPS cap and graphics apply to them.")
-
-    def throttle_loop(self):
-        while not self.stopping:
-            pc = self.settings.get("perf") or {}
-            time.sleep(1 if (pc.get("eff_on") or pc.get("thr_on")) else 5)
-            try:
-                self.throttle_tick()
-            except Exception:
-                pass
-
-    def throttle_tick(self):
-        with self.thr_lock:
-            pc = self.settings.get("perf") or {}
-            eff, thr = bool(pc.get("eff_on")), bool(pc.get("thr_on"))
-            pids = list_roblox_pids()
-            if not (eff or thr):
-                self.throttle.uncap()
-                if self.throttle.touched:
-                    n = restore_clients(self.throttle, pids, self.settings.get("priority", "Normal"))
-                    if n:
-                        self.log("Efficiency / low-load mode off: %d client(s) back to normal." % n)
-                return
-            cfg = {"cpu": int(pc.get("thr_cpu", 20)) if thr else 100,
-                   "eco": True,
-                   "idle": True,
-                   "mem": True,
-                   "prio": "Idle"}
-            seen = set(self.throttle.denied)
-            n, bad, denied = self.throttle.apply(pids, cfg)
-            if self.throttle.denied - seen:
-                self.log("Windows refused some settings for %d Roblox client(s) (Roblox protects its own process). "
-                         "Use 'Check clients' below; clients started by this app still get their CPU priority at launch."
-                         % len(self.throttle.denied))
-            if n:
-                self.log("%s applied to %d client(s)." % ("Efficiency mode" if eff else "Low-load mode", n))
-            if bad:
-                self.log("CPU cap could not be applied to %d client(s) (Windows refused access)." % bad)
-
-    def check_clients(self):
-        pids = sorted(list_roblox_pids())
-        if not pids:
-            self.log("No Roblox clients are running.")
-            return
-        self.bg(lambda: [client_report(p) for p in pids], lambda lines: [self.log(x) for x in lines])
-
-    def on_eff_change(self, *_a):
-        pc = self.settings["perf"]
-        pc.update(eff_on=bool(self.eff_on.get()))
-        save_settings(self.settings)
-        self.throttle.done.clear()
-        self.bg(self.throttle_tick)
-
-    def save_perf(self):
-        self.settings["priority"] = self.priority.get()
-        self.settings["auto_priority"] = bool(self.auto_prio.get())
-        save_settings(self.settings)
-
-    def apply_priority(self):
-        self.save_perf()
-        label = self.priority.get()
-        pids = list(list_roblox_pids())
-        if not pids:
-            self.log("No Roblox clients are running.")
-            return
-
-        def done(ok):
-            if ok == len(pids):
-                self.log("Priority '%s' applied to %d client(s)." % (label, ok))
-            else:
-                self.log("Priority '%s' really changed on %d of %d client(s). Roblox refuses changes to its running "
-                         "process; clients started by this app get the priority at launch (turn on 'Apply "
-                         "automatically after launch')." % (label, ok, len(pids)))
-
-        self.bg(lambda: set_priority(pids, label), done)
-
-    # ----- settings -----
-    # ----- webhook -----
-    def build_webhook_page(self):
-        f = self.new_scroll_page("webhook", "Webhook",
-                                 "Send what happens to a Discord channel and, if you want, control the manager from there.")
-        w = self.hub.cfg()
-        V = self.wh_vars = {}
-        self._wh_job = None
-
-        def var(key, kind="s", init=None):
-            if kind == "b":
-                v = tk.BooleanVar(value=bool(w[key]))
-            else:
-                v = tk.StringVar(value=str(w[key]) if init is None else init)
-            V[key] = v
-            v.trace_add("write", lambda *_a: self.wh_changed())
-            return v
-
-        def hint(text):
-            mklabel(f, text, dim=True, font=FONT_S, justify="left", wraplength=660).pack(anchor="w", padx=(3, 0), pady=(2, 8))
-
-        def check(key, text, tip):
-            row = tk.Frame(f, bg=BG2)
-            row.pack(anchor="w", pady=1)
-            mkcheck(row, text, var(key, "b"), lambda: None).pack(side="left")
-            InfoIcon(row, tip).pack(side="left", padx=8)
-
-        def entry(label, key, width, tip, init=None, secret=False):
-            row = tk.Frame(f, bg=BG2)
-            row.pack(anchor="w", pady=(3, 0))
-            mklabel(row, label).pack(side="left", padx=(0, 12))
-            e = mkentry(row, var(key, "s", init), width)
-            e.pack(side="left")
-            if secret:
-                e.entry.configure(show="\u2022")
-                sh = tk.BooleanVar(value=False)
-                sh.trace_add("write", lambda *_a: e.entry.configure(show="" if sh.get() else "\u2022"))
-                mkcheck(row, "Show", sh, lambda: None).pack(side="left", padx=6)
-            InfoIcon(row, tip).pack(side="left", padx=8)
-
-        self.section(f, "Connection", first=True)
-        check("enabled", "Enable Discord webhook", "Master switch. When it is off nothing is sent and Discord commands are ignored.")
-        entry("Webhook link", "url", 46,
-              "In Discord: channel settings > Integrations > Webhooks > New Webhook > Copy Webhook URL. "
-              "It is stored encrypted for your Windows user.", init=dec_text(w["url_enc"]), secret=True)
-        entry("Name shown in Discord", "username", 22, "The sender name of the messages.")
-        entry("Ping this user on errors", "mention", 22,
-              "Your Discord user ID (Discord settings > Advanced > Developer Mode, then right-click yourself > Copy User ID). "
-              "Leave empty for no ping.")
-        btns = tk.Frame(f, bg=BG2)
-        btns.pack(anchor="w", pady=(10, 0))
-        mkbtn(btns, "Send test", lambda: self.wh_run(self.hub.test), "accent").pack(side="left")
-        mkbtn(btns, "Send status now", lambda: self.wh_run(lambda: self.hub.send_report(False))).pack(side="left", padx=6)
-        mkbtn(btns, "Send screenshots now", lambda: self.wh_run(lambda: self.hub.send_report(True))).pack(side="left")
-
-        self.section(f, "Tell me when...")
-        check("ev_launch", "an account was launched", "One line per account that started.")
-        check("ev_stop", "an account was closed", "You stopped it, or its window disappeared.")
-        check("ev_relaunch", "the manager relaunches an account (or gives up)", "Needs 'Relaunch' in Settings to be on.")
-        check("ev_error", "something went wrong", "Launch errors, cookie problems, window limit reached. Pings you if a user ID is set.")
-        check("ev_signout", "Roblox signed accounts out", "Found by the check of saved logins. Pings you if a user ID is set.")
-        check("ev_startup", "the manager started", "Handy to notice that the PC restarted.")
-        hint("Events that happen at the same moment are sent as one message.")
-
-        self.section(f, "Status report")
-        check("rep_on", "Send a status report every", "A message with the status below, on a timer.")
-        entry("Minutes", "rep_min", 6, "From 1 to 1440.")
-        check("rep_shot", "Attach screenshots of the game windows to the report", "Minimized windows cannot be captured.")
-        entry("Max screenshots per report", "shot_max", 6, "From 1 to 10.")
-        mklabel(f, "What the status shows (report, button and !status):", font=FONT_B).pack(anchor="w", pady=(10, 2))
-        check("rep_summary", "how many accounts are running", "For example '3 / 12 accounts running'.")
-        check("rep_multi", "multi-instance state", "Active or not.")
-        check("rep_system", "CPU and RAM of the whole PC", "Needs the psutil package.")
-        check("rep_accounts", "a line for every running account", "The lines below depend on this one.")
-        check("rep_game", "   the game it is in", "From Roblox presence, same as the Home tab.")
-        check("rep_uptime", "   how long the client runs", "Since the manager started the window.")
-        check("rep_res", "   CPU and memory of the client", "Same numbers as the Monitor tab.")
-        check("rep_stopped", "   also the accounts that are not running", "Can make the message long with many accounts.")
-
-        self.section(f, "Control from Discord (optional)")
-        hint("A webhook can only SEND messages. To also READ commands the manager needs a bot:\n"
-             "1) discord.com/developers > New Application > Bot > Reset Token, copy it here.\n"
-             "2) On the same Bot page turn ON 'Message Content Intent', otherwise the bot sees empty messages.\n"
-             "3) OAuth2 > URL Generator: scope 'bot', permissions View Channels + Read Message History. Open the link and add the bot to your server.\n"
-             "4) Put the channel ID (right-click the channel > Copy Channel ID) and your own user ID below.\n"
-             "Only the user IDs you list can give commands; everybody else is ignored.")
-        check("cmd_on", "Listen for commands", "Off by default.")
-        entry("Bot token", "token", 46, "Stored encrypted for your Windows user. Never share it.",
-              init=dec_text(w["token_enc"]), secret=True)
-        entry("Channel ID", "channel", 24, "The channel where the bot reads commands (best: the same channel as the webhook).")
-        entry("Allowed user IDs", "allowed", 34, "Discord user IDs separated by spaces or commas. Empty = all commands are ignored.")
-        entry("Command prefix", "prefix", 6, "Messages must start with this, e.g. !status")
-        entry("Check every (seconds)", "poll", 6, "From 2 to 60. Lower = faster answers.")
-        mklabel(f, "What commands may do:", font=FONT_B).pack(anchor="w", pady=(10, 2))
-        check("cmd_status", "show status (!status, !accounts)", "Read-only.")
-        check("cmd_shot", "take screenshots (!shot)", "Anyone allowed can see your game windows.")
-        check("cmd_launch", "launch accounts (!launch)", "Starts Roblox on this PC. Off by default.")
-        check("cmd_stop", "close accounts (!stop)", "Off by default.")
-        mkbtn(f, "Check bot connection", lambda: self.wh_run(self.wh_check_bot, False)).pack(anchor="w", pady=(10, 0))
-        hint(WH_HELP.format(p="!").replace("`", ""))
-
-    def wh_changed(self):
-        if self._wh_job:
-            self.root.after_cancel(self._wh_job)
-        self._wh_job = self.root.after(500, self.wh_save)
-
-    def wh_save(self):
-        if self._wh_job:
-            self.root.after_cancel(self._wh_job)
-            self._wh_job = None
-        w, V = self.hub.cfg(), self.wh_vars
-        for k, v in V.items():
-            if k in ("url", "token"):
-                continue
-            val = v.get()
-            if k in WH_INTS:
-                lo, hi = WH_INTS[k]
-                try:
-                    val = max(lo, min(hi, int(float(val))))
-                except ValueError:
-                    val = WEBHOOK_DEFAULTS[k]
-            elif k == "prefix":
-                val = val.strip()[:3] or "!"
-            w[k] = val
-        try:
-            w["url_enc"] = enc_text(V["url"].get().strip())
-            w["token_enc"] = enc_text(re.sub(r"^Bot\s+", "", V["token"].get().strip()))
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump({"version": 1, "events": self.engine.events}, f)
         except OSError as e:
-            self.log("Webhook: could not encrypt the link/token (%s)" % e)
-            return
-        save_settings(self.settings)
-        self.hub.refresh()
+            QMessageBox.critical(self, "Macro recorder", "Cannot save macro: %s" % e)
 
-    def wh_run(self, fn, save=True):
-        # button handler: store the fields first, then do the network work in a thread
-        self.wh_save()
+    def shutdown(self):
+        if not self.alive:
+            return
+        self.alive = False
+        self.engine.stop_evt.set()
+        if self.engine.recording:
+            self.engine.stop_record([])
+        self.stop_hotkeys()
+
+
+class ResizeWatch(QWidget):
+    resized = Signal(int)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.resized.emit(event.size().width())
+
+
+class Window(QWidget):
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle("Account Manager " + APP_VERSION)
+        self.setObjectName("root")
+        self.setAttribute(Qt.WA_StyledBackground)
+        self.resize(1120, 720)
+        self.setMinimumSize(760, 520)
+        self.accounts, self.invalid = load_accounts(), set()
+        self.bus = Bus()
+        self.wheel_guard = WheelGuard(self)
+        QApplication.instance().installEventFilter(self.wheel_guard)
+        self.bus.run.connect(lambda fn: fn())
+        self.icons, self.presence, self.wanted, self.tries, self.away = {}, {}, {}, {}, {}
+        self.closing = threading.Event()
+        self.launched = {}
+
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(12, 12, 12, 12)
+        outer.setSpacing(10)
+
+        def panel():
+            frame = QFrame(objectName="panel")
+            frame.setAttribute(Qt.WA_StyledBackground)
+            return frame
+
+        def label(text, name="", style=""):
+            w = QLabel(text, objectName=name)
+            w.setStyleSheet(style)
+            return w
+
+        head = panel()
+        outer.addWidget(head)
+        top = QHBoxLayout(head)
+        top.setContentsMargins(20, 12, 20, 12)
+        logo = label("A", "logo")
+        logo.setFixedSize(38, 38)
+        logo.setAlignment(Qt.AlignCenter)
+        top.addWidget(logo)
+        top.addWidget(label("<span style='font:14pt \"Segoe UI Semibold\"'>Account Manager</span><br>"
+                            "<span style='font-size:8pt;color:#a9c0ff'>by fi6ka</span>"))
+        top.addSpacing(10)
+        self.stats, self.stat_cards = {}, []
+        for key, title, mark in (("run", "Running", ""), ("cpu", "Roblox CPU", ""), ("mem", "Roblox memory", "")):
+            card = QFrame(objectName="statcard")
+            line = QHBoxLayout(card)
+            line.setContentsMargins(10, 8, 10, 8)
+            chip = StatIcon(key)
+            line.addWidget(chip)
+            value = QLabel("<span style='color:#8a91a6'>%s</span><br><b style='font-size:13pt'>-</b>" % title)
+            value.title = title
+            line.addWidget(value, 1)
+            self.stats[key] = value
+            self.stat_cards.append(card)
+            top.addWidget(card, 1)
+        self.badge = QLabel()
+        self.badge.setAlignment(Qt.AlignCenter)
+        status = QVBoxLayout()
+        status.addWidget(self.badge, 0, Qt.AlignRight)
+        status.addWidget(label("Launch Roblox only from this app.", "dim"), 0, Qt.AlignRight)
+        top.addLayout(status)
+        self.macro = None
+        split = QSplitter(Qt.Horizontal, childrenCollapsible=False)
+        split.setHandleWidth(10)
+        outer.addWidget(split, 1)
+        left, right = panel(), panel()
+        split.addWidget(left)
+        split.addWidget(right)
+        root = QVBoxLayout(left)
+        root.setContentsMargins(14, 12, 14, 12)
+
+        def row(items):
+            line = QHBoxLayout()
+            for text, slot in items:
+                b = QPushButton(text)
+                if text in ("Add", "Launch selected"):
+                    b.setObjectName("accent")
+                elif text in ("Remove", "Stop all"):
+                    b.setObjectName("danger")
+                b.clicked.connect(lambda _=False, f=slot: f())
+                line.addWidget(b)
+            line.addStretch(1)
+            root.addLayout(line)
+
+        row((("Add", self.add_login), ("Edit", self.edit), ("Remove", self.remove), ("Check", self.check),
+             ("More", lambda: self.show_menu(QCursor.pos()))))
+        filters = QHBoxLayout()
+        self.search = QLineEdit()
+        self.search.setFixedWidth(76)
+        filters.addWidget(QLabel("Search", objectName="dim"))
+        self.group = QComboBox()
+        filters.addWidget(self.search)
+        filters.addWidget(QLabel("Group", objectName="dim"))
+        filters.addWidget(self.group)
+        refresh = QPushButton("List", objectName="accent")
+        refresh.clicked.connect(lambda _=False: self.refresh())
+        filters.addWidget(refresh)
+        filters.addStretch(1)
+        root.addLayout(filters)
+        self.list = QListWidget(objectName="accounts")
+        self.list.setSelectionMode(QAbstractItemView.ExtendedSelection)
+        self.list.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
+        self.list.setItemDelegate(RowDelegate(self.list))
+        self.list.setDragDropMode(QAbstractItemView.InternalMove)
+        self.list.model().rowsMoved.connect(lambda *_: QTimer.singleShot(0, self.save_order))
+        self.list.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.list.customContextMenuRequested.connect(lambda pos: self.show_menu(self.list.viewport().mapToGlobal(pos)))
+        root.addWidget(self.list, 1)
+        row((("Launch selected", lambda: self.start_launch(self.selected())),
+             ("Launch all", lambda: self.start_launch(list(self.accounts))), ("Stop all", self.stop_all),
+             ("Up", lambda: self.move_selected(-1)), ("Down", lambda: self.move_selected(1))))
+
+        side = QVBoxLayout(right)
+        side.setContentsMargins(14, 12, 14, 12)
+        tabs = QTabWidget()
+        side.addWidget(tabs, 1)
+        side.addWidget(QLabel("Activity log (everything the app does is written here)", objectName="dim"))
+        self.logbox = QPlainTextEdit(readOnly=True)
+        self.logbox.setObjectName("log")
+        self.logbox.setFixedHeight(145)
+        self.logbox.setMaximumBlockCount(500)
+        side.addWidget(self.logbox)
+        split.setSizes([370, 730])
+        split.setStretchFactor(1, 1)
+        self.build_launch(tabs)
+
+        self.search.textChanged.connect(lambda _: self.refresh())
+        self.group.currentIndexChanged.connect(lambda _: self.refresh())
+        self.build_layout_tab(tabs)
+        self.build_monitor_tab(tabs)
+        self.build_presets_tab(tabs)
+        self.build_extra_tab(tabs)
+        self.build_webhook_tab(tabs)
+        self.build_settings_tab(tabs)
+        self.build_help_tab(tabs)
+        threading.Thread(target=self.throttle_loop, daemon=True).start()
+        threading.Thread(target=self.afk_loop, daemon=True).start()
+        self.build_home_tab(tabs)
+        add_hints(tabs)
+        compact(tabs)
+        decorate(tabs)
+        tabs.addTab(QWidget(), "Macro")
+        previous = [0]
+
+        def switched(i):
+            if tabs.tabText(i) == "Macro":
+                tabs.setCurrentIndex(previous[0])
+                self.open_macro()
+            else:
+                previous[0] = i
+        tabs.currentChanged.connect(switched)
+        tabs.setCurrentIndex(next(i for i in range(tabs.count()) if tabs.tabText(i) == "Launch"))
+        self.build_tray()
+        self.hub.start()
+        if self.options()["check_logins"]:
+            self.background(self.startup_check)
+        self.notify("ev_startup", "Account Manager started.")
+        self.refresh()
+        self.log("Accounts loaded: %d" % len(self.accounts))
+        threading.Thread(target=self.live_loop, daemon=True).start()
+        threading.Thread(target=self.watch_loop, daemon=True).start()
+
+    def resizeEvent(self, event):
+        # Narrow window: hide the counters so the window can shrink further
+        narrow = event.size().width() < 1000
+        for card in self.stat_cards:
+            card.setVisible(not narrow)
+        super().resizeEvent(event)
+
+    def minimumSizeHint(self):
+        return QSize(760, 520)
+
+    # ----- macro -----
+    def open_macro(self):
+        if self.macro is None or not self.macro.alive:
+            self.macro = MacroDialog(self)
+        self.macro.show()
+        self.macro.raise_()
+        self.macro.activateWindow()
+
+    # ----- launch -----
+    def build_launch(self, tabs):
+        page = QWidget()
+        root = QVBoxLayout(page)
+        scroll = QScrollArea(widgetResizable=True, frameShape=QFrame.NoFrame)
+        scroll.setWidget(page)
+        tabs.addTab(scroll, "Launch")
+        self.settings = load_settings()
+        saved = self.settings.get("launch") or {}
+        self.procs, self.stop_flag, self.launching = {}, threading.Event(), False
+
+        def heading(layout, text, color="#8a91a6"):
+            label = QLabel(text, wordWrap=True)
+            label.setStyleSheet("color: %s" % color)
+            layout.addWidget(label)
+            return label
+
+        def button(line, text, slot):
+            b = QPushButton(text)
+            b.clicked.connect(lambda _=False: slot())
+            line.addWidget(b)
+
+        title = QLabel("Launch / Join", objectName="title")
+        root.addWidget(title)
+        bar = QFrame()
+        bar.setFixedSize(36, 3)
+        bar.setStyleSheet("background: %s; border-radius: 1px" % accent_color())
+        root.addWidget(bar)
+        heading(root, "Choose where the selected accounts go, then press Launch.")
+        self.sel_label = heading(root, "No accounts selected", "#35c46f")
+        self.list.itemSelectionChanged.connect(self.show_selection)
+        root.addSpacing(6)
+        root.addWidget(QLabel("Where should they go?", objectName="section"))
+        self.radios = {}
+        self.values = {"game": str(saved.get("place", "")), "private": str(saved.get("private", "")),
+                       "player": str(saved.get("player", ""))}
+
+        def radio(key, text, hint):
+            self.radios[key] = QRadioButton(text)
+            root.addWidget(self.radios[key])
+            note = QLabel(hint, objectName="dim")
+            note.setContentsMargins(22, 0, 0, 0)
+            root.addWidget(note)
+
+        def line_with(label, widget, key):
+            line = QHBoxLayout()
+            name = QLabel(label)
+            name.setIndent(22)
+            name.setFixedWidth(140)
+            line.addWidget(name)
+            line.addWidget(widget, 1)
+            root.addLayout(line)
+            # typing into a field selects its mode, as in the original
+            edit = widget.lineEdit() if isinstance(widget, QComboBox) else widget
+            edit.textEdited.connect(lambda _: self.mode_key() in (("game", "server") if key == "game" else (key,))
+                                    or self.radios[key].setChecked(True))
+            return line
+
+        radio("game", "Join a game", "Roblox picks any public server, like the normal Play button.")
+        self.place = QComboBox(editable=True, insertPolicy=QComboBox.NoInsert)
+        self.place.setMinimumContentsLength(10)
+        self.place.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.place.addItems([str(x) for x in self.settings.get("recent_places") or []])
+        self.place.setCurrentText(self.values["game"])
+        self.place.currentTextChanged.connect(lambda t: self.values.update(game=t))
+        button(line_with("Place ID or link", self.place, "game"), "Search game...", self.search_game)
+
+        radio("server", "Join a specific server",
+              "Put accounts into one exact server (Job ID). Leave empty to pick a random one.")
+        self.job = QLineEdit(saved.get("job", ""))
+        line = line_with("Job ID", self.job, "server")
+        button(line, "Random", self.pick_random)
+        button(line, "Pick server...", self.pick_server)
+
+        for key, title, hint, label in (
+                ("private", "Join a private server", "Join a VIP / private server.", "Private server link"),
+                ("player", "Follow a player", "Join the server a friend or any player is currently in.", "Username")):
+            radio(key, title, hint)
+            field = QLineEdit(self.values[key])
+            field.textChanged.connect(lambda t, k=key: self.values.update({k: t}))
+            line_with(label, field, key)
+
+        self.radios.get(saved.get("mode"), self.radios["game"]).setChecked(True)
+        self.delay = QLineEdit(str(self.settings.get("delay", 8)))    # shown in Settings
+        self.delay.setFixedWidth(60)
+        self.delay.editingFinished.connect(self.save_delay)
+        self.relaunch = QCheckBox("Auto-relaunch if a client closes")    # shown in Settings
+        self.relaunch.setChecked(bool(self.options().get("relaunch")))
+        self.relaunch.toggled.connect(self.save_relaunch)
+        root.addStretch(1)
+
+        # multi-instance, the same way the old program does it
+        self.multi = Multi()
+        self.multi.start()
+        self.timer = QTimer(self, interval=1000)
+        self.timer.timeout.connect(self.tick)
+        self.timer.start()
+
+    def mode_key(self):
+        return next(k for k, r in self.radios.items() if r.isChecked())
+
+    def show_selection(self):
+        n = len(self.list.selectedItems())
+        self.sel_label.setText("%d account(s) selected" % n if n else "No accounts selected")
+
+    # ----- game search and server picker -----
+    def use_server(self, server):
+        self.job.setText(server["id"])
+        self.radios["server"].setChecked(True)
+        self.log("Server selected: %s (%s/%s players)" % (server["id"], server.get("playing"), server.get("maxPlayers")))
+
+    def pick_random(self):
+        try:
+            place = parse_place(self.values["game"])
+        except RuntimeError as e:
+            return self.log("ERROR: %s" % e)
+        self.log("Looking for a random server...")
 
         def work():
+            server = random_server(place)
+            self.bus.run.emit(lambda: self.use_server(server))
+        self.background(work)
+
+    def picker(self, title, width, delegate):
+        dlg = QDialog(self)
+        dlg.setWindowTitle(title)
+        dlg.resize(width, 620)
+        dlg.setMinimumSize(440, 380)
+        col = QVBoxLayout(dlg)
+        col.setContentsMargins(14, 12, 14, 12)
+        top = QHBoxLayout()
+        status = QLabel(objectName="dim", wordWrap=True)
+        status.setContentsMargins(2, 0, 0, 0)
+        grid = TileGrid(delegate)
+        select = QPushButton("Select", objectName="accent", autoDefault=False)
+        select.setMinimumWidth(110)
+        select.clicked.connect(lambda _=False: dlg.accept() if grid.currentItem()
+                               else status.setText("Click an item first."))
+        grid.itemDoubleClicked.connect(lambda _: dlg.accept())
+        col.addLayout(top)
+        col.addWidget(status)
+        col.addWidget(grid, 1)
+        col.addWidget(select, 0, Qt.AlignHCenter)
+        return dlg, top, status, grid
+
+    @staticmethod
+    def add_tile(grid, data):
+        item = QListWidgetItem(grid)
+        item.setData(TILE_ROLE, data)
+        return item
+
+    @staticmethod
+    def make_icon(data):
+        picture = QPixmap()
+        picture.loadFromData(data)
+        return QIcon(picture)
+
+    def search_game(self):
+        dlg, top, status, grid = self.picker("Search game", 780, GameDelegate)
+        query = QLineEdit()
+        go = QPushButton("Search", objectName="accent", autoDefault=False)
+        top.addWidget(query, 1)
+        top.addWidget(go)
+        status.setText("Type a game name and press Enter.")
+        token = [0]
+
+        def ui(tok, fn):
+            # results of an older search or of a closed window are dropped
+            self.bus.run.emit(lambda: tok == token[0] and fn())
+
+        def work(text, tok):
             try:
-                res = fn()
-                if isinstance(res, str):
-                    self.log("Webhook: " + res)
+                games = search_games(text)
             except Exception as e:
-                self.log("Webhook: %s" % e)
+                return ui(tok, lambda e=e: status.setText("Search failed: %s" % e))
+            tiles = {}
 
-        threading.Thread(target=work, daemon=True).start()
+            def fill():
+                status.setText("%d games - click to select, double-click to pick." % len(games)
+                               if games else "No games found.")
+                for g in games:
+                    tiles[g["place"]] = self.add_tile(grid, g)
+                grid.verticalScrollBar().setValue(0)
+            ui(tok, fill)
+            urls = fetch_game_icons([g.get("universe") for g in games])
 
-    def wh_check_bot(self):
-        return self.hub.check_bot()
+            def load_one(g, url):
+                if tok != token[0]:
+                    return
+                try:
+                    data = requests.get(url, headers=UA, timeout=15).content
+                except Exception:
+                    return
+                ui(tok, lambda: tiles[g["place"]].setData(
+                    PIX_ROLE, tile_pixmap(data, GameDelegate.ICON, 14, grid)))
+            with ThreadPoolExecutor(6) as pool:
+                for g in games:
+                    url = urls.get(str(g.get("universe")))
+                    if url:
+                        pool.submit(load_one, g, url)
 
-    # ----- updates -----
-    def build_update_section(self, f):
-        self.upd_check = tk.BooleanVar(value=bool(self.settings.get("auto_update", False)))
-        self.section(f, "Updates")
-        self.upd_current = mklabel(f, "", font=FONT_B)
-        self.upd_current.pack(anchor="w", padx=(3, 0), pady=(0, 2))
-        self.upd_status = mklabel(f, "Not checked yet.", justify="left", wraplength=560)
-        self.upd_status.pack(anchor="w", padx=(3, 0))
-        self.upd_details = mklabel(f, "", dim=True, font=FONT_S, justify="left", wraplength=560)
-        self.upd_details.pack(anchor="w", padx=(3, 0), pady=(2, 6))
-        row = tk.Frame(f, bg=BG2)
-        row.pack(anchor="w", pady=(0, 6))
-        mkbtn(row, "Check for updates", self.check_updates).pack(side="left")
-        mkbtn(row, "Update now", self.install_update).pack(side="left", padx=8)
-        self.check_line(f, "Auto-update", self.upd_check, self.on_upd_check_change,
-                        "When the app starts and a newer version is on GitHub, it is installed and the app restarts.",
-                        "When off, a bar at the top tells you that your version is outdated.")
-        self.render_update()
+        def search():
+            text = query.text().strip()
+            if not text:
+                return
+            token[0] += 1
+            grid.clear()
+            status.setText("Searching...")
+            self.log("Searching games: %s" % text)
+            self.background(work, text, token[0])
 
-    def on_upd_check_change(self, *_a):
-        self.settings["auto_update"] = bool(self.upd_check.get())
-        save_settings(self.settings)
+        query.returnPressed.connect(search)
+        go.clicked.connect(lambda _=False: search())
+        query.setFocus()
+        picked = dlg.exec() and grid.currentItem()
+        token[0] += 1
+        if picked:
+            game = grid.currentItem().data(TILE_ROLE)
+            self.place.setCurrentText(game["place"])
+            if self.mode_key() not in ("game", "server"):
+                self.radios["game"].setChecked(True)
+            self.log("Game selected: %s (%s)" % (game["name"], game["place"]))
+        dlg.deleteLater()
+
+    def pick_server(self):
+        dlg, top, status, grid = self.picker("Pick server", 900, ServerDelegate)
+        place_edit = QLineEdit(self.values["game"], placeholderText="Place ID or link")
+        refresh = QPushButton("Refresh", objectName="accent", autoDefault=False)
+        sort = QComboBox()
+        sort.addItems(["Most players", "Fewest players", "Best ping"])
+        top.addWidget(place_edit, 1)
+        top.addWidget(refresh)
+        top.addWidget(QLabel("Sort"))
+        top.addWidget(sort)
+        token = [0]
+
+        def ui(tok, fn):
+            self.bus.run.emit(lambda: tok == token[0] and fn())
+
+        def work(place, how, tok):
+            try:
+                orders = ("Desc", "Asc") if how == "Best ping" else (("Asc",) if how == "Fewest players" else ("Desc",))
+                found = {s["id"]: s for order in orders for s in fetch_servers(place, 100, order)}
+            except Exception as e:
+                return ui(tok, lambda e=e: status.setText("Failed: %s" % e))
+            servers = list(found.values())
+            if how == "Best ping":
+                servers.sort(key=lambda x: x["ping"] if isinstance(x.get("ping"), (int, float)) else 10 ** 6)
+
+            def fill():
+                status.setText("%d servers, sorted by: %s. Click to select, double-click to pick."
+                               % (len(servers), how.lower()))
+                for sv in servers:
+                    self.add_tile(grid, sv)
+            ui(tok, fill)
+            name, url = fetch_place_info(place)
+            data = requests.get(url, headers=UA, timeout=15).content if url else None
+
+            def decorate():
+                if name:
+                    dlg.setWindowTitle("Pick server - " + name)
+                pix = tile_pixmap(data, ServerDelegate.ICON, 12, grid) if data else None
+                for i in range(grid.count()):
+                    grid.item(i).setData(LETTER_ROLE, (name or "?")[:1].upper())
+                    grid.item(i).setData(PIX_ROLE, pix)
+            ui(tok, decorate)
+
+        def load():
+            token[0] += 1
+            grid.clear()
+            try:
+                place = parse_place(place_edit.text())
+            except RuntimeError as e:
+                return status.setText(str(e))
+            status.setText("Loading servers...")
+            self.background(work, place, sort.currentText(), token[0])
+
+        place_edit.returnPressed.connect(load)
+        refresh.clicked.connect(lambda _=False: load())
+        sort.currentTextChanged.connect(lambda _: load())
+        load()
+        picked = dlg.exec() and grid.currentItem()
+        token[0] += 1
+        if picked:
+            self.place.setCurrentText(place_edit.text())
+            self.use_server(grid.currentItem().data(TILE_ROLE))
+        dlg.deleteLater()
+
+    def options(self):
+        return dict(OPT_DEFAULTS, **(self.settings.get("opts") or {}))
+
+    # ----- settings and appearance -----
+    def build_settings_tab(self, tabs):
+        page = QWidget()
+        form = QFormLayout(page)
+        form.setRowWrapPolicy(QFormLayout.WrapLongRows)
+        scroll = QScrollArea(widgetResizable=True, frameShape=QFrame.NoFrame)
+        scroll.setWidget(page)
+        tabs.addTab(scroll, "Settings")
+        opts = self.options()
+
+        def heading(text):
+            form.addRow(QLabel("<b style='color:#a9c0ff'>%s</b>" % text))
+
+        def check(key, title):
+            box = QCheckBox(title)
+            box.setChecked(bool(opts.get(key)))
+            box.toggled.connect(lambda on: self.save_option(key, on))
+            form.addRow(box)
+
+        def number(key, title, low, high):
+            spin = QSpinBox(minimum=low, maximum=high, value=int(opts[key]))
+            spin.valueChanged.connect(lambda v: self.save_option(key, v))
+            form.addRow(title, spin)
+
+        def choice(key, title, labels):
+            box = QComboBox()
+            for value, label in labels.items():
+                box.addItem(label, value)
+            box.setCurrentIndex(max(0, box.findData(opts[key])))
+            box.setMinimumContentsLength(20)
+            box.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+            box.currentIndexChanged.connect(lambda _: self.save_option(key, box.currentData()))
+            form.addRow(title, box)
+
+        def button(title, slot, name=""):
+            b = QPushButton(title, objectName=name)
+            b.clicked.connect(lambda _=False: slot())
+            form.addRow(b)
+
+        self.build_update_section(form)
+
+        heading("Roblox")
+        button("Restart multi", self.restart_multi)
+        button("Close all Roblox", self.close_all_roblox, "danger")
+        if not is_admin():
+            button("Restart as administrator", relaunch_as_admin)
+
+        heading("Launching")
+        form.addRow("Delay between accounts, sec", self.delay)
+        choice("launch_method", "Launch method", LAUNCH_LABELS)
+        check("run_as_admin", "Ask for administrator rights when the app starts")
+        check("keep_multi", "Keep multi-instance active after this app is closed")
+        check("close_prev", "Close the account's old window before launching")
+        number("max_windows", "Max windows (0 = no limit)", 0, 100)
+        check("refresh_cookie", "Refresh cookie before launching (signs out other devices)")
+
+        heading("Accounts")
+        check("show_status", "Show online / in-game status")
+        number("status_every", "Update statuses every, sec", 5, 3600)
+        check("check_logins", "Check all saved logins when the app starts")
+
+        heading("Automation")
+        form.addRow(self.relaunch)
+        number("watch_every", "Check clients every, sec", 5, 3600)
+        check("relaunch_left", "Relaunch if it left the game (needs auto relaunch)")
+        check("crash_breaker", "Stop after several failed relaunches")
+        number("give_up", "Relaunch attempts", 1, 50)
+        choice("afk_action", "Anti-AFK action", AFK_LABELS)
+        check("afk_lock", "Block your input while Anti-AFK works")
+
+        heading("Appearance")
+        check("qt_tray", "Close button hides to tray")
+        swatches = QHBoxLayout()
+        for color in ACCENTS:
+            b = QPushButton()
+            b.setFixedSize(26, 26)
+            b.setStyleSheet("background: %s; border-radius: 13px; padding: 0;" % color)
+            b.clicked.connect(lambda _=False, c=color: self.set_accent(c))
+            swatches.addWidget(b)
+        swatches.addStretch(1)
+        form.addRow(swatches)
+        button("Palette...", self.pick_color)
+        button("Reset look", lambda: self.set_accent(ACCENTS[0]))
+
+    def save_option(self, key, value):
+        self.save_value("opts", key, value)
+
+    def restart_multi(self):
+        self.multi.start()
+        self.log("Multi-instance is active." if self.multi.active
+                 else "Roblox is still running. Close it or press Close all Roblox.")
+
+    def close_all_roblox(self):
+        if QMessageBox.question(self, "Close Roblox", "Close ALL running Roblox clients?") == QMessageBox.Yes:
+            self.stop_all()
+            QTimer.singleShot(1500, self.restart_multi)
+
+    @staticmethod
+    def preview_accent(color):
+        LOOK["accent"] = color
+        QApplication.instance().setStyleSheet(theme(color))
+
+    def set_accent(self, color):
+        self.save_value(None, "accent", color)
+        self.preview_accent(color)
+
+    def pick_color(self):
+        start = load_settings().get("accent", ACCENTS[0])
+        dlg = QColorDialog(QColor(start), self)
+        dlg.currentColorChanged.connect(lambda c: self.preview_accent(c.name()))
+        if dlg.exec():
+            self.set_accent(dlg.selectedColor().name())
+        else:
+            self.preview_accent(start)
+        dlg.deleteLater()
+
+    # ----- help -----
+    def build_help_tab(self, tabs):
+        page = QWidget()
+        col = QVBoxLayout(page)
+        scroll = QScrollArea(widgetResizable=True, frameShape=QFrame.NoFrame)
+        scroll.setWidget(page)
+        tabs.addTab(scroll, "Help")
+        for title, body in HELP:
+            col.addWidget(QLabel("<b style='color:#a9c0ff'>%s</b>" % title))
+            text = QLabel(body, wordWrap=True)
+            text.setTextFormat(Qt.PlainText)
+            col.addWidget(text)
+        col.addStretch(1)
+
+    def startup_check(self):
+        bad = []
+        for a in list(self.accounts):
+            if self.closing.is_set():
+                return
+            try:
+                get_user_full(load_cookie(a["id"]))
+                continue
+            except requests.RequestException:
+                continue    # no internet right now: say nothing
+            except RuntimeError as e:
+                if not str(e).startswith(("HTTP 401", "HTTP 403")):
+                    continue
+            except Exception:
+                pass
+            bad.append(a["name"])
+            self.bus.run.emit(lambda u=a["id"]: (self.invalid.add(u), self.refresh()))
+        if bad:
+            text = "Roblox signed out %d saved login(s): %s" % (len(bad), ", ".join(bad))
+            self.log(text)
+            self.notify("ev_signout", text)
+        elif self.accounts:
+            self.log("All saved logins are still valid.")
+
+    # ----- presets (same format as the old program) -----
+    def build_presets_tab(self, tabs):
+        page = QWidget()
+        col = QVBoxLayout(page)
+        scroll = QScrollArea(widgetResizable=True, frameShape=QFrame.NoFrame)
+        scroll.setWidget(page)
+        tabs.addTab(scroll, "Presets")
+        self.preset_pictures = {}
+
+        def heading(text):
+            col.addWidget(QLabel("<b style='color:#a9c0ff'>%s</b>" % text))
+
+        def buttons(items):
+            line = QHBoxLayout()
+            for text, slot in items:
+                b = QPushButton(text, objectName={"Run": "accent", "Save as preset": "accent",
+                                                  "Delete": "danger"}.get(text, ""))
+                b.clicked.connect(lambda _=False, f=slot: f())
+                line.addWidget(b)
+            col.addLayout(line)
+            return line
+
+        heading("Save what is running now")
+        line = buttons((("Save as preset", self.save_preset),))
+        self.preset_name = QLineEdit(placeholderText="Preset name")
+        line.insertWidget(0, self.preset_name, 1)
+        heading("Your presets")
+        self.presets = QListWidget()
+        self.presets.setItemDelegate(PresetDelegate(self))
+        self.presets.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
+        self.presets.setMinimumHeight(250)
+        self.presets.itemDoubleClicked.connect(lambda _: self.edit_preset(self.presets.currentRow()))
+        col.addWidget(self.presets)
+        buttons((("Run", self.run_preset), ("New...", lambda: self.edit_preset(None)),
+                 ("Edit...", lambda: self.edit_preset(self.presets.currentRow())),
+                 ("Update", self.update_preset), ("Rename", self.rename_preset), ("Details", self.preset_details), ("Delete", self.delete_preset)))
+
+        heading("Options")
+        opts = self.preset_options()
+        for key, text in (("rejoin_exact", "Rejoin the exact same servers (Job ID)"),
+                          ("arrange_after", "Arrange the windows after launching"),
+                          ("close_first", "Close all running Roblox windows first")):
+            box = QCheckBox(text)
+            box.setChecked(bool(opts.get(key)))
+            box.toggled.connect(lambda on, k=key: self.save_value("preset_opts", k, on))
+            col.addWidget(box)
+        line = QHBoxLayout()
+        line.addWidget(QLabel("Run at startup"))
+        self.startup = QComboBox()
+        line.addWidget(self.startup, 1)
+        col.addLayout(line)
+        self.startup.currentIndexChanged.connect(
+            lambda i: self.save_value(None, "startup_preset", self.startup.currentText() if i > 0 else ""))
+        self.show_presets()
+        QTimer.singleShot(3000, self.run_startup_preset)
+
+    def preset_options(self):
+        return dict({"arrange_after": True, "close_first": False, "rejoin_exact": False},
+                    **(self.settings.get("preset_opts") or {}))
+
+    def load_presets(self):
+        return load_settings().get("presets") or []
+
+    def show_presets(self):
+        row = self.presets.currentRow()
+        presets = self.load_presets()
+        self.presets.clear()
+        for preset in presets:
+            item = QListWidgetItem(self.presets)
+            item.setData(Qt.UserRole, preset)
+        self.presets.setCurrentRow(min(row, len(presets) - 1))
+        chosen = load_settings().get("startup_preset") or ""
+        self.startup.blockSignals(True)
+        self.startup.clear()
+        self.startup.addItems(["(none)"] + [x["name"] for x in presets])
+        self.startup.setCurrentText(chosen if chosen in [x["name"] for x in presets] else "(none)")
+        self.startup.blockSignals(False)
+
+    def store_presets(self, presets):
+        self.save_value(None, "presets", presets)
+        self.show_presets()
+
+    def preset_picture(self, name):
+        if not name:
+            return None
+        if name not in self.preset_pictures:
+            picture = QPixmap(os.path.join(PRESET_IMG_DIR, name))
+            self.preset_pictures[name] = None if picture.isNull() else picture
+        return self.preset_pictures[name]
+
+    def current_preset(self):
+        row, presets = self.presets.currentRow(), self.load_presets()
+        if 0 <= row < len(presets):
+            return row, presets
+        self.log("Select a preset first.")
+        return None, presets
+
+    def snapshot(self, name):
+        running = [u for u, proc in self.procs.items() if proc.poll() is None]
+        ids = running or [a["id"] for a in self.selected()]
+        if not ids:
+            self.log("Nothing to save: start some accounts or select them on the left first.")
+            return None
+        return {"name": name, "saved": time.time(), "accounts": ids,
+                "runs": {u: {"params": self.wanted[u][1], "desc": self.wanted[u][2]}
+                         for u in ids if u in self.wanted},
+                "mode": self.mode_key(), "place": self.values["game"], "job": self.job.text(),
+                "private": self.values["private"], "player": self.values["player"],
+                "layout": self.layout_config(), "delay": self.delay.text(),
+                "priority": self.settings.get("priority", "Normal"),
+                "auto_prio": bool(self.settings.get("auto_priority"))}
+
+    def save_preset(self):
+        presets = self.load_presets()
+        name = self.preset_name.text().strip() or "Preset %d" % (len(presets) + 1)
+        preset = self.snapshot(name)
+        if not preset:
+            return
+        if any(x["name"] == name for x in presets) and QMessageBox.question(
+                self, "Preset exists", "Replace '%s'?" % name) != QMessageBox.Yes:
+            return
+        self.store_presets([x for x in presets if x["name"] != name] + [preset])
+        self.log("Preset saved: %s (%d account(s))." % (name, len(preset["accounts"])))
+
+    def update_preset(self):
+        row, presets = self.current_preset()
+        if row is None or QMessageBox.question(
+                self, "Update preset",
+                "Replace '%s' with what is running now?" % presets[row]["name"]) != QMessageBox.Yes:
+            return
+        preset = self.snapshot(presets[row]["name"])
+        if preset:
+            preset["image"] = presets[row].get("image")
+            presets[row] = preset
+            self.store_presets(presets)
+
+    def rename_preset(self):
+        row, presets = self.current_preset()
+        if row is None:
+            return
+        old = presets[row]["name"]
+        name, ok = QInputDialog.getText(self, "Rename preset", "New name:", QLineEdit.Normal, old)
+        name = name.strip()
+        if not ok or not name or name == old:
+            return
+        if any(x["name"] == name for x in presets):
+            return self.log("A preset called '%s' already exists." % name)
+        if load_settings().get("startup_preset") == old:
+            self.save_value(None, "startup_preset", name)
+        presets[row]["name"] = name
+        self.store_presets(presets)
+
+    def delete_preset(self):
+        row, presets = self.current_preset()
+        if row is None or QMessageBox.question(
+                self, "Delete preset", "Delete '%s'?" % presets[row]["name"]) != QMessageBox.Yes:
+            return
+        del presets[row]
+        self.store_presets(presets)
+
+    def preset_details(self):
+        row, presets = self.current_preset()
+        if row is None:
+            return
+        preset = presets[row]
+        names = {a["id"]: a["name"] for a in self.accounts}
+        ids = preset.get("accounts") or []
+        runs = preset.get("runs") or {}
+        lines = ["Accounts (%d), in launch order:" % len(ids)]
+        for n, uid in enumerate(ids, 1):
+            run = runs.get(str(uid)) or runs.get(uid)
+            lines.append("  %d. %s%s" % (n, names.get(uid, "(deleted account)"), "  -  " + run["desc"] if run else ""))
+        lines += ["", "Delay between accounts: %s s" % preset.get("delay", "-"),
+                  "Priority: %s" % preset.get("priority", "-")]
+        QMessageBox.information(self, "Preset: %s" % preset["name"], "\n".join(lines))
+
+    def edit_preset(self, row):
+        presets = self.load_presets()
+        if row is not None and not 0 <= row < len(presets):
+            return self.log("Select a preset first.")
+        old = presets[row] if row is not None else {}
+        dlg = QDialog(self)
+        dlg.setWindowTitle("Edit preset" if old else "New preset")
+        dlg.resize(460, 580)
+        col = QVBoxLayout(dlg)
+        name = QLineEdit(old.get("name", ""), placeholderText="Name")
+        col.addWidget(name)
+        image = [old.get("image")]
+        line = QHBoxLayout()
+        shown = QLabel(alignment=Qt.AlignCenter)
+        shown.setFixedSize(64, 64)
+
+        def preview():
+            picture = self.preset_picture(image[0])
+            if picture is None:
+                shown.setText("No picture")
+            else:
+                shown.setPixmap(picture.scaled(64, 64, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+
+        def choose():
+            path, _ = QFileDialog.getOpenFileName(dlg, "Choose a picture", "",
+                                                  "Images (*.png *.jpg *.jpeg *.gif *.bmp *.webp)")
+            if not path:
+                return
+            picture = QPixmap(path)
+            if picture.isNull():
+                return QMessageBox.information(dlg, "Picture", "Could not open this picture.")
+            side = min(picture.width(), picture.height())
+            picture = picture.copy((picture.width() - side) // 2, (picture.height() - side) // 2, side, side)
+            os.makedirs(PRESET_IMG_DIR, exist_ok=True)
+            image[0] = "%d.png" % time.time_ns()
+            picture.scaled(256, 256, Qt.IgnoreAspectRatio, Qt.SmoothTransformation).save(
+                os.path.join(PRESET_IMG_DIR, image[0]))
+            preview()
+
+        def clear():
+            image[0] = None
+            preview()
+
+        line.addWidget(shown)
+        for text, slot in (("Choose...", choose), ("Remove", clear)):
+            b = QPushButton(text, autoDefault=False)
+            b.clicked.connect(lambda _=False, f=slot: f())
+            line.addWidget(b)
+        col.addLayout(line)
+        preview()
+
+        accounts = QListWidget()
+        old_ids = old.get("accounts") or []
+        chosen = old_ids if old else [a["id"] for a in self.selected()]
+        # saved accounts come first, so their launch order is kept
+        ordered = sorted(self.accounts, key=lambda a: old_ids.index(a["id"]) if a["id"] in old_ids else len(old_ids))
+        for a in ordered:
+            item = QListWidgetItem("%s   @%s" % (a.get("display") or a["name"], a["name"]), accounts)
+            item.setData(Qt.UserRole, a["id"])
+            item.setFlags(item.flags() | Qt.ItemIsUserCheckable)
+            item.setCheckState(Qt.Checked if a["id"] in chosen else Qt.Unchecked)
+            if a["id"] in self.icons:
+                item.setIcon(self.icons[a["id"]])
+        col.addWidget(accounts, 1)
+        ok = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
+        ok.accepted.connect(dlg.accept)
+        ok.rejected.connect(dlg.reject)
+        col.addWidget(ok)
+
+        while dlg.exec():
+            title = name.text().strip()
+            ids = [accounts.item(i).data(Qt.UserRole) for i in range(accounts.count())
+                   if accounts.item(i).checkState() == Qt.Checked]
+            taken = any(x["name"] == title for i, x in enumerate(presets) if i != row)
+            if not title or not ids or taken:
+                QMessageBox.information(dlg, "Preset", "Enter a unique name and pick at least one account.")
+                continue
+            if old:
+                preset = dict(old)
+                preset.update(name=title, accounts=ids, image=image[0])
+                presets[row] = preset
+            else:
+                preset = self.snapshot(title) if self.selected() else None
+                preset = preset or {"name": title, "saved": time.time(), "mode": self.mode_key(),
+                                    "place": self.values["game"], "job": self.job.text(),
+                                    "private": self.values["private"], "player": self.values["player"],
+                                    "layout": self.layout_config(), "delay": self.delay.text()}
+                preset.update(accounts=ids, image=image[0],
+                              runs={u: r for u, r in (preset.get("runs") or {}).items()
+                                    if str(u) in {str(i) for i in ids}})
+                presets.append(preset)
+            self.store_presets(presets)
+            break
+        dlg.deleteLater()
+
+    def run_preset(self):
+        row, presets = self.current_preset()
+        if row is not None:
+            self.start_preset(presets[row])
+
+    def run_startup_preset(self):
+        name = load_settings().get("startup_preset")
+        preset = next((x for x in self.load_presets() if x["name"] == name), None)
+        if preset:
+            self.log("Running the startup preset '%s'" % name)
+            self.start_preset(preset, auto=True)
+
+    def start_preset(self, preset, auto=False):
+        saved = preset.get("accounts") or []
+        by_id = {a["id"]: a for a in self.accounts}
+        accs = [by_id[u] for u in saved if u in by_id] if saved else self.selected()
+        if len(accs) < len(saved):
+            self.log("%d saved account(s) no longer exist and are skipped." % (len(saved) - len(accs)))
+        if preset.get("priority") in PRIORITIES:
+            self.save_value(None, "priority", preset["priority"])
+            self.save_value(None, "auto_priority", bool(preset.get("auto_prio")))
+        self.start_launch(accs, preset, auto)
+
+    # ----- tray -----
+    def build_tray(self):
+        self.quitting = False
+        icon = QApplication.windowIcon()
+        if icon.isNull():
+            icon = self.style().standardIcon(QStyle.SP_ComputerIcon)
+        self.tray = QSystemTrayIcon(icon, self)
+        menu = QMenu(self)
+        menu.addAction("Open", self.showNormal)
+        menu.addAction("Exit", self.quit_app)
+        self.tray.setContextMenu(menu)
+        self.tray.activated.connect(lambda why: why == QSystemTrayIcon.Trigger and self.showNormal())
+        self.tray.show()
+
+    # ----- auto-update -----
+    def build_update_section(self, form):
+        self.upd_busy, self.upd_info, self.upd_result, self.upd_told = False, None, None, None
+        self.upd_restart, self.banner_closed, self.my_hash, self.version = False, False, None, APP_VERSION
+        form.addRow(QLabel("<b style='color:#a9c0ff'>Updates</b>"))
+        self.upd_current = QLabel("Current version: %s" % APP_VERSION)
+        self.upd_status = QLabel("Not checked yet.", wordWrap=True)
+        self.upd_details = QLabel("", wordWrap=True, textFormat=Qt.PlainText)
+        self.upd_details.setStyleSheet("color: #8a91a6")
+        for widget in (self.upd_current, self.upd_status, self.upd_details):
+            form.addRow(widget)
+        for title, slot in (("Check for updates", self.check_updates), ("Update now", self.install_update)):
+            b = QPushButton(title)
+            b.clicked.connect(lambda _=False, f=slot: f())
+            form.addRow(b)
+        box = QCheckBox("Auto-update")
+        box.setToolTip("When the app starts and a newer version is on GitHub, it is installed and the app restarts.\n"
+                       "When off, a bar at the top tells you that your version is outdated.")
+        box.setChecked(bool(self.settings.get("auto_update", False)))
+        box.toggled.connect(lambda on: self.save_value(None, "auto_update", on))
+        form.addRow(box)
+
+    def start_updates(self):
+        # called once, after the whole window has been built
+        remove_old_exes()
+        self.banner = QFrame(objectName="card")
+        line = QHBoxLayout(self.banner)
+        self.banner_label = QLabel("")
+        line.addWidget(self.banner_label, 1)
+        update = QPushButton("Update", objectName="accent")
+        update.clicked.connect(lambda _=False: self.install_update())
+        close = QPushButton("\u2715")
+        close.clicked.connect(lambda _=False: self.dismiss_banner())
+        line.addWidget(update)
+        line.addWidget(close)
+        self.layout().insertWidget(0, self.banner)
+        self.banner.hide()
+        self.upd_timer = QTimer(self, interval=UPDATE_CHECK_EVERY * 1000)
+        self.upd_timer.timeout.connect(self.update_tick)
+        self.upd_timer.start()
+        self.check_updates(startup=True)
 
     def read_update_state(self):
         # runs in a background thread
         try:
             info = fetch_update_info()
             if self.my_hash is None and getattr(sys, "frozen", False):
-                self.my_hash = file_sha256(sys.executable)    # hashed once: this is the build that is running
+                self.my_hash = file_sha256(sys.executable)    # hashed once: this is the running build
             return info, self.my_hash, None
         except Exception as e:
             return None, None, str(e)
@@ -9215,1324 +6081,2071 @@ class App:
         if self.upd_busy:
             return
         self.upd_busy = True
-        self.upd_status.config(text="Checking GitHub...", fg=FG)
-        self.bg(self.read_update_state, lambda res: self.show_update_result(res, startup))
+        self.upd_status.setText("Checking GitHub...")
+
+        def work():
+            res = self.read_update_state()
+            self.bus.run.emit(lambda: self.show_update_result(res, startup))
+        self.background(work)
 
     def update_tick(self):
-        # quiet check while the app is open: it only updates the bar, it never restarts the app by itself
+        # quiet check while the app is open: it never restarts the app by itself
         def done(res):
             if not self.upd_busy and not res[2] and res != self.upd_result:
                 self.show_update_result(res, False)
 
+        def work():
+            res = self.read_update_state()
+            self.bus.run.emit(lambda: done(res))
         if not self.upd_busy:
-            self.bg(self.read_update_state, done)
-        self.root.after(UPDATE_CHECK_EVERY * 1000, self.update_tick)
+            self.background(work)
 
     def show_update_result(self, res, startup):
         info, mine, error = res
         self.upd_busy, self.upd_info, self.upd_result = False, None, res
         if error:
             self.log("Update check failed: %s" % error)
-        elif mine == info["exe_sha256"]:
+            self.upd_status.setText("Could not check for updates.")
+            self.upd_details.setText(error)
+            return self.show_banner()
+        if mine == info["exe_sha256"]:
             self.version = info.get("version", APP_VERSION)
         elif mine and version_tuple(info.get("version")) > version_tuple(APP_VERSION):
             self.upd_info = info
-            if self.upd_told != info.get("version"):    # one log line per new version
+            if self.upd_told != info.get("version"):
                 self.upd_told = info.get("version")
                 self.log("Update available: version %s (you have %s)." % (info.get("version"), self.version))
-        self.render_update()
+        version = info.get("version", "?")
+        if mine is None:
+            self.upd_status.setText("Latest version: %s. Updating works only in the exe." % version)
+        elif self.upd_info:
+            self.upd_status.setText("Update available: version %s." % version)
+        else:
+            self.upd_status.setText("You have the latest version.")
+        notes = info.get("changelog") or []
+        self.upd_details.setText("What's new:\n" + "\n".join("- %s" % n for n in notes) if notes else "")
+        self.upd_current.setText("Current version: %s" % self.version)
+        self.setWindowTitle("Account Manager " + self.version)
+        self.show_banner()
         if startup and self.upd_info and self.settings.get("auto_update", False):
             self.install_update(auto=True)
 
-    def render_update(self):
-        self.root.title("%s %s" % (APP_TITLE, self.version))
-        self.upd_current.config(text="Current version: %s" % self.version)
-        self.show_banner()
-        if not self.upd_result:
-            return
-        info, mine, error = self.upd_result
-        if error:
-            self.upd_status.config(text="Could not check for updates.", fg=BAD_RED)
-            self.upd_details.config(text=error)
-            return
-        version = info.get("version", "?")
-        if mine is None:
-            self.upd_status.config(text="Latest version: %s. Updating works only in the exe." % version, fg=FG)
-        elif self.upd_info:
-            self.upd_status.config(text="Update available: version %s." % version, fg=ACCENT_TXT)
-        else:
-            self.upd_status.config(text="You have the latest version.", fg=OK_GREEN)
-        notes = info.get("changelog") or []
-        self.upd_details.config(text="What's new:\n" + "\n".join("- %s" % n for n in notes) if notes else "")
-
-    # ----- "outdated version" bar at the top -----
-    def build_banner(self):
-        fr = tk.Frame(self.bgc, bg=BG2)
-        self.wins["banner"] = self.bgc.create_window(0, 0, window=fr, anchor="nw", state="hidden")
-        mkbtn(fr, "\u2715", self.dismiss_banner, padx=8, pady=3).pack(side="right")
-        mkbtn(fr, "Update", self.install_update, "accent", pady=3).pack(side="right", padx=6)
-        self.banner_label = mklabel(fr, "", font=FONT_B, fg=ACCENT_TXT)
-        self.banner_label.pack(side="left")
-        self.banner_on = False
-
     def show_banner(self):
-        if not hasattr(self, "banner_label"):
-            return
-        info = self.upd_info
-        self.banner_on = bool(info) and not self.banner_closed
-        if self.banner_on:
-            self.banner_label.config(text="Outdated version %s  \u2192  %s is available" % (self.version, info.get("version")))
-        self.relayout()
+        if self.upd_info:
+            self.banner_label.setText("Outdated version %s  \u2192  %s is available"
+                                      % (self.version, self.upd_info.get("version")))
+        self.banner.setVisible(bool(self.upd_info) and not self.banner_closed)
 
     def dismiss_banner(self):
         self.banner_closed = True
         self.show_banner()
 
     def set_update_text(self, text):
-        self.upd_status.config(text=text, fg=FG)
-        self.banner_label.config(text=text)
+        self.upd_status.setText(text)
+        self.banner_label.setText(text)
 
     def install_update(self, auto=False):
         info = self.upd_info
         if self.upd_busy:
             return
         if not info:
-            self.check_updates()
-            return
+            return self.check_updates()
         if self.launching and not auto:
-            messagebox.showinfo(APP_TITLE, "Wait until the accounts have launched, then update.")
-            return
-        if not auto and not messagebox.askyesno("Update", "Version %s is available. Install it now?\n\n"
-                                   "The app will restart. Your accounts and settings stay." % info.get("version", "?")):
+            return QMessageBox.information(self, "Update", "Wait until the accounts have launched, then update.")
+        if not auto and QMessageBox.question(
+                self, "Update", "Version %s is available. Install it now?\n\nThe app will restart. "
+                "Your accounts and settings stay." % info.get("version", "?")) != QMessageBox.Yes:
             return
         self.upd_busy = True
         exe = sys.executable
         new = exe + ".new"
 
         def progress(pct):
-            self.q.put(lambda: self.set_update_text("Downloading update... %d%%" % pct))
-
-        def work():
-            try:
-                download_update(info["exe_sha256"], new, progress)
-                swap_exe(exe, new)
-            except Exception as e:
-                try:
-                    os.remove(new)
-                except OSError:
-                    pass
-                return str(e)
-            return None
+            self.bus.run.emit(lambda: self.set_update_text("Downloading update... %d%%" % pct))
 
         def restart():
             self.upd_busy = True    # the new exe is in place, no further checks
             if self.launching:    # never restart in the middle of a launch
-                self.root.after(2000, restart)
-                return
+                return QTimer.singleShot(2000, restart)
             self.upd_restart = True
-            self.close()
+            self.quit_app()
 
         def done(error):
             self.upd_busy = False
             if error:
-                self.upd_status.config(text="Update failed.", fg=BAD_RED)
-                self.upd_details.config(text=error)
+                self.upd_status.setText("Update failed.")
+                self.upd_details.setText(error)
                 self.log("Update failed: %s" % error)
                 self.show_banner()
                 if not auto:
-                    messagebox.showerror("Update", "Update failed:\n%s" % error)
+                    QMessageBox.warning(self, "Update", "Update failed:\n%s" % error)
                 return
             restart()
 
-        self.bg(work, done)
-
-    def build_settings_page(self):
-        f = self.new_scroll_page("settings", "Settings")
-        box = tk.Frame(f, bg=BG2)
-        box.pack(anchor="w", pady=(0, 4), fill="x")
-        mklabel(box, "Delay between accounts (sec)").pack(side="left")
-        mkentry(box, self.delay, 5).pack(side="left", padx=8)
-        mkbtn(box, "Restart multi", self.restart_multi).pack(side="left", padx=(16, 0))
-        mkbtn(box, "Close all Roblox", self.close_all_roblox, "danger").pack(side="left", padx=8)
-
-        o = self.opts
-        self.o_method = tk.StringVar(value=LAUNCH_LABELS.get(o["launch_method"], LAUNCH_LABELS["exe"]))
-        self.o_close_prev = tk.BooleanVar(value=bool(o["close_prev"]))
-        self.o_keep = tk.BooleanVar(value=bool(o["keep_multi"]))
-        self.o_admin = tk.BooleanVar(value=bool(o["run_as_admin"]))
-        self.o_max = tk.StringVar(value=str(o["max_windows"]))
-        self.o_refresh = tk.BooleanVar(value=bool(o["refresh_cookie"]))
-        self.o_show = tk.BooleanVar(value=bool(o["show_status"]))
-        self.o_every = tk.StringVar(value=str(o["status_every"]))
-        self.o_check = tk.BooleanVar(value=bool(o["check_logins"]))
-        self.o_relaunch = tk.BooleanVar(value=bool(o["relaunch"]))
-        self.o_watch = tk.StringVar(value=str(o["watch_every"]))
-        self.o_left = tk.BooleanVar(value=bool(o["relaunch_left"]))
-        self.o_breaker = tk.BooleanVar(value=bool(o["crash_breaker"]))
-        self.o_giveup = tk.StringVar(value=str(o["give_up"]))
-        self.o_afk = tk.StringVar(value=AFK_LABELS.get(o["afk_action"], AFK_LABELS["click"]))
-        ch = self.on_opt_change
-
-        self.build_update_section(f)
-        self.section(f, "Launching")
-        self.line(f, "Launch method", lambda r: mkcombo(r, self.o_method, list(LAUNCH_LABELS.values()), 44, ch).pack(side="left"),
-                  "Direct: starts RobloxPlayerBeta.exe itself, the window is tracked at once.\n"
-                  "Link: opens the roblox-player link like Account Manager does; the window is found afterwards.")
-        self.hint(f, "How Roblox is started.")
-        self.check_line(f, "Ask for administrator rights when the app starts", self.o_admin, ch,
-                        "The app asks Windows for administrator rights once at start, so memory cleaning and the "
-                        "performance limits can work without further prompts. Takes effect at the next start.",
-                        "One prompt at start instead of prompts later.")
-        self.check_line(f, "Keep multi-instance active after this app is closed", self.o_keep, ch,
-                        "When the app closes, a small hidden background process keeps multi-instance alive, so Roblox "
-                        "clients started later still run side by side. It stops by itself when no Roblox client has "
-                        "been running for 2 minutes, or when this app is opened again.",
-                        "Closing the app does not break multi-instance.")
-        self.check_line(f, "Close an account's previous window when it is launched again", self.o_close_prev, ch,
-                        "If the account is already running, that window is closed before the new one starts.",
-                        "Never runs the same account twice.")
-        self.line(f, "Maximum windows", lambda r: mkspin(r, self.o_max, 0, 99, ch, 5).pack(side="left"),
-                  "Launching is refused when this many Roblox windows are already open. 0 = no limit.")
-        self.hint(f, "Refuse launches beyond this many windows (0 = no limit).")
-        self.check_line(f, "Refresh the cookie before every launch", self.o_refresh, ch,
-                        "Asks Roblox for a new login cookie first. WARNING: this signs the account out on other "
-                        "devices. If it fails, the saved cookie is used.",
-                        "Gets a fresh login cookie before each launch.")
-
-        self.section(f, "Accounts")
-        self.check_line(f, "Show online / in-game status", self.o_show, ch,
-                        "Shows a colored dot and text (Online, In game...) for every account.",
-                        "Colored dot and text for every account.")
-        self.line(f, "Refresh every (seconds)", lambda r: mkspin(r, self.o_every, 5, 3600, ch, 5).pack(side="left"),
-                  "How often the status is asked from Roblox.")
-        self.hint(f, "How often the status is refreshed.")
-        self.check_line(f, "Check all saved logins when Account Manager starts", self.o_check, ch,
-                        "At start every saved cookie is tested, and the log lists the accounts that Roblox signed out.",
-                        "Tells you which accounts Roblox signed out since last time.")
-
-        self.section(f, "Automation")
-        self.check_line(f, "Auto-relaunch (watcher)", self.o_relaunch, ch,
-                        "Accounts started from this app are started again when their window is gone.\n"
-                        "Accounts you stop yourself are left alone.",
-                        "Relaunches accounts whose window disappeared.")
-        self.line(f, "Check every (seconds)", lambda r: mkspin(r, self.o_watch, 10, 3600, ch, 5).pack(side="left"),
-                  "How often the watcher looks for missing windows.")
-        self.hint(f, "How often the watcher checks.")
-        self.check_line(f, "Also relaunch when the account left the game", self.o_left, ch,
-                        "If the account is no longer 'In game' for two checks in a row, its window is closed and started again.",
-                        "Catches windows that stay open after a disconnect.")
-        row = tk.Frame(f, bg=BG2)
-        row.pack(anchor="w", pady=(2, 0))
-        mkcheck(row, "Crash breaker", self.o_breaker, ch).pack(side="left")
-        mklabel(row, "Give up after").pack(side="left", padx=(16, 10))
-        mkspin(row, self.o_giveup, 1, 99, ch, 4).pack(side="left")
-        InfoIcon(row, "After this many relaunches in a row (an account that does not stay up for 5 minutes) "
-                      "the watcher stops relaunching it.").pack(side="left", padx=8)
-        self.hint(f, "Stop relaunching an account that keeps dying.")
-        row = tk.Frame(f, bg=BG2)
-        row.pack(anchor="w", pady=(2, 0))
-        mkcheck(row, "Anti-AFK", self.afk_var, self.on_afk_change).pack(side="left")
-        mklabel(row, "Every (minutes)").pack(side="left", padx=(16, 10))
-        mkspin(row, self.afk_min_var, 1, 720, lambda: None, 5).pack(side="left")
-        InfoIcon(row, "Prevents the 20 minute idle kick of Roblox.").pack(side="left", padx=8)
-        self.hint(f, "Each window briefly comes to the front and gets one small input, this often.")
-        self.line(f, "Anti-AFK action", lambda r: mkcombo(r, self.o_afk, list(AFK_LABELS.values()), 52, ch).pack(side="left"),
-                  "Mouse nudge moves the mouse by a few pixels and back. Space makes the character jump.")
-        self.hint(f, "What input is sent - 'Mouse nudge' does not interrupt auto-hatch / auto-farm.")
-        self.on_opt_change()
-
-        head = tk.Frame(f, bg=BG2)
-        head.pack(anchor="w", fill="x", pady=(12, 6))
-        tk.Frame(head, bg=ACCENT, width=3).pack(side="left", fill="y", padx=(0, 8))
-        mklabel(head, "Appearance", font=FONT_B, fg=ACCENT_TXT).pack(side="left")
-
-        g = tk.Frame(f, bg=BG2)
-        g.pack(fill="x")
-        g.columnconfigure(1, weight=1)
-        mklabel(g, "Accent color").grid(row=0, column=0, sticky="w", pady=8, padx=(0, 12))
-        sw = tk.Frame(g, bg=BG2)
-        sw.grid(row=0, column=1, columnspan=2, sticky="w")
-        self.swatches = []
-        for col in ACCENTS:
-            s = tk.Canvas(sw, width=28, height=28, bg=BG2, highlightthickness=0, cursor="hand2")
-            s.create_oval(3, 3, 25, 25, width=2, tags="dot")
-            self.swatches.append((col, s))
-            s.bind("<Button-1>", lambda _e, c=col: self.set_accent(c))
-            s.pack(side="left", padx=2)
-        self.mark_swatch()
-        mkentry(sw, self.hex_var, 8).pack(side="left", padx=(10, 4))
-        mkbtn(sw, "Set", lambda: self.set_accent(self.hex_var.get().strip()), padx=10).pack(side="left")
-        mkbtn(sw, "Palette", self.pick_color, padx=10).pack(side="left", padx=4)
-
-        row = tk.Frame(f, bg=BG2)
-        row.pack(anchor="w", pady=10)
-        mkbtn(row, "Reset look", self.reset_look).pack(side="left")
-        if Image is None:
-            mklabel(row, "Window previews need: pip install pillow", dim=True, font=FONT_S).pack(side="left", padx=10)
-
-    def on_opt_change(self, *_a):
-        inv_m = {v: k for k, v in LAUNCH_LABELS.items()}
-        inv_a = {v: k for k, v in AFK_LABELS.items()}
-        old = self.opts
-        new = {
-            "launch_method": inv_m.get(self.o_method.get(), "exe"), "close_prev": bool(self.o_close_prev.get()),
-            "keep_multi": bool(self.o_keep.get()), "run_as_admin": bool(self.o_admin.get()),
-            "max_windows": self._int(self.o_max, 0, 0, 99), "refresh_cookie": bool(self.o_refresh.get()),
-            "show_status": bool(self.o_show.get()), "status_every": self._int(self.o_every, 30, 5, 3600),
-            "check_logins": bool(self.o_check.get()), "relaunch": bool(self.o_relaunch.get()),
-            "watch_every": self._int(self.o_watch, 60, 10, 3600), "relaunch_left": bool(self.o_left.get()),
-            "crash_breaker": bool(self.o_breaker.get()), "give_up": self._int(self.o_giveup, 3, 1, 99),
-            "afk_action": inv_a.get(self.o_afk.get(), "click"),
-        }
-        if new == old:
-            return
-        self.opts = new
-        self.settings["opts"] = new
-        save_settings(self.settings)
-        if new["show_status"] != old.get("show_status"):
-            for uid in list(self.rows):
-                self.update_row(uid)
-
-    def on_delay_change(self, *_a):
-        try:
-            self.settings["delay"] = float(self.delay.get())
-            save_settings(self.settings)
-        except ValueError:
-            pass
-
-    def get_delay(self):
-        try:
-            return max(0.0, float(self.delay.get()))
-        except ValueError:
-            return 8.0
-
-    # ----- help -----
-    def build_help_page(self):
-        f = self.new_scroll_page("help", "Help", "How everything in Account Manager works.")
-        topics = (
-            ("Quick start", (
-                "1. Press + Add (left) and log in to your Roblox account in the window that opens. "
-                "Repeat for every account. More > Add by cookie adds an account from a .ROBLOSECURITY cookie.\n"
-                "2. Select accounts in the list (Ctrl+click or Shift+click for several).\n"
-                "3. Open the Launch tab, choose where they should go and press Launch selected.\n"
-                "Start Roblox only from this app. The top right must say 'Multi-instance: ACTIVE'. If it says "
-                "NOT ACTIVE, close Roblox (Settings > Close all Roblox) and press Restart multi.")),
-            ("Accounts list (left)", (
-                "Edit changes name, note, group and saved password. Remove deletes the account from the app. "
-                "Check tests whether the saved login still works. The search box and group menu filter the list, "
-                "the arrow buttons move the selected account up or down (this is also the launch order). "
-                "The coloured dot shows Offline / Online / In game. Stop all closes every Roblox client.")),
-            ("Launch tab", (
-                "Public server: any server, like the normal Play button. Specific server: needs a Job ID "
-                "(Random fills one, Pick server... lets you choose from a list). Private server: paste the "
-                "link that contains privateServerLinkCode. Follow a player: every selected account joins "
-                "the server of that user. Place ID or link accepts the game number or the full game URL; "
-                "Search game... finds a game by name. 'Delay between accounts' (Settings) is the pause "
-                "between two launches - keep it at 8+ seconds for many accounts.")),
-            ("Servers tab", (
-                "Lists public servers of the place from the Launch tab with players, ping and FPS. "
-                "Select one and press Use selected server to fill the Job ID on the Launch tab.")),
-            ("Layout tab", (
-                "Spreads all Roblox windows over a monitor in a grid. Choose the monitor, columns "
-                "(0 = automatic), gap and margin, or give every window an exact size. 'Remove window borders' "
-                "and 'Bypass minimum size' allow very small windows. Press Arrange now, or turn on "
-                "'Apply changes immediately' / 'Auto-capture new Roblox windows' so it happens by itself. "
-                "Hotkeys: Ctrl+Alt+F9 arranges; F11 on a Roblox window cycles full screen / a bit smaller / layout; F12 is blocked in Roblox.")),
-            ("Monitor tab", (
-                "Live cards for every running client: CPU and memory graphs, a preview picture and quick "
-                "buttons. Previews are only captured while this tab is open, so it costs nothing otherwise.")),
-            ("Presets tab", (
-                "A preset remembers which accounts run, in which game, the window layout and the launch "
-                "settings. Press Save as preset while your clients are running, then Run to start it all "
-                "again with one click (or double-click the preset). 'Run at startup' starts a preset by "
-                "itself when the app opens. 'Rejoin the exact same servers' only works while those servers "
-                "still exist.")),
-            ("Perf tab (keep your PC light)", (
-                "Memory: Clean memory now frees RAM; it can also run automatically above a RAM percentage "
-                "or on a timer (needs administrator permission once).\n"
-                "CPU priority: lower priority keeps your PC responsive.\n"
-                "Efficiency mode: like Task Manager's Efficiency mode for every Roblox client (efficient cores, "
-                "low clock, Idle priority, low memory priority); turning it off restores normal settings. "
-                "The FPS limit next to it is the strongest setting for CPU and GPU load: 10-30 is plenty for AFK.\n"
-                "Roblox graphics: presets and single options (quality, textures, anti-aliasing, grass...). "
-                "FPS and graphics apply to clients started afterwards - restart running ones.\n"
-                "Low-load mode: one hard CPU limit for all clients together, efficiency mode, idle priority "
-                "and low memory priority. 'Minimal load' sets everything at once. A very low CPU limit means "
-                "a very low frame rate - fine for farming, bad for playing. Roblox windows themselves cannot "
-                "use less GPU than the FPS cap and graphics level allow; making the window smaller helps only a little.")),
-            ("Macro (separate window)", (
-                "Press the Macro tab to open the recorder, like TinyTask. Record (or the record hotkey) saves "
-                "your mouse and keyboard, Play (or the play hotkey) repeats it. Playback speed 2 = twice as "
-                "fast; set 'Play (times)' or 'Repeat until stopped'; 'Pause between' waits between repeats. "
-                "Open / Save keep recordings as files in RobloxMultiData/macros. 'Hide this window while "
-                "recording or playing' keeps it out of the way, 'Small' shrinks the window. The hotkeys work "
-                "in other programs and games. The Anti-AFK settings are at the bottom of that window.")),
-            ("Settings tab", (
-                "How Roblox is started (direct or link), closing the previous window of an account, a maximum "
-                "number of windows, status refresh, checking saved logins on start, Auto-relaunch (restarts "
-                "accounts whose window disappeared; it stops after the crash-breaker limit), and Anti-AFK "
-                "(a tiny mouse nudge every few minutes so Roblox does not kick for idling after 20 minutes). "
-                "Careful: 'Refresh the cookie before every launch' signs the account out on other devices.")),
-            ("Appearance (Settings > Appearance)", (
-                "Accent colour changes buttons and highlights. Reset look restores the default colour.")),
-            ("Problems", (
-                "Login window does not open: pip install pywebview. Window previews need: pip install pillow. "
-                "A client does not start: check that Multi-instance is ACTIVE and read the activity log at the "
-                "bottom, everything the app does is written there. Hotkey not working: another program may "
-                "already use it, pick a different one.")),
-        )
-        first = True
-        for title, body in topics:
-            self.section(f, title, first=first)
-            first = False
-            mklabel(f, body, justify="left", wraplength=640).pack(anchor="w", padx=(3, 0))
-
-    # ----- macro -----
-    def open_macro(self):
-        w = self.macro_win
-        if w is not None and w.alive and w.win.winfo_exists():
-            w.win.deiconify()
-            w.win.lift()
-            w.win.focus_force()
-            return
-        self.macro_win = MacroWindow(self)
-
-    def on_afk_change(self):
-        self.afk_enabled = bool(self.afk_var.get())
-        try:
-            self.afk_minutes = max(0.5, float(self.afk_min_var.get()))
-        except ValueError:
-            pass
-        self.settings["antiafk"] = self.afk_enabled
-        self.settings["afk_minutes"] = self.afk_minutes
-        save_settings(self.settings)
-
-    def afk_loop(self):
-        while not self.stopping:
-            time.sleep(1)
-            if self.afk_enabled and time.time() - self.afk_last >= self.afk_minutes * 60:
-                self.afk_last = time.time()
-                try:
-                    n = afk_input(list_roblox_pids(), self.opts.get("afk_action", "mouse"),
-                                  lock=True, log=self.log)
-                    if n:
-                        self.log("Anti-AFK input sent to %d window(s)." % n)
-                        self.q.put(lambda n=n: self.stats_afk(n))
-                except Exception as e:
-                    self.log("Anti-AFK error: %s" % e)
-
-    # ---------- log / threads ----------
-    def log(self, text):
-        self.q.put(lambda: self._log(text))
-        hub = getattr(self, "hub", None)
-        if hub is not None:
-            hub.on_log(text)
-
-    def _log(self, text):
-        t = self.log_text
-        t.config(state="normal")
-        self._log_n = getattr(self, "_log_n", 0) + 1
-        low = text.lower()
-        bad = "error" in low or "failed" in low or "could not" in low or "refused" in low
-        bgt = ("errbg",) if bad else (("alt",) if self._log_n % 2 == 0 else ())
-        t.insert("end", " %04d  " % (self._log_n % 10000), ("ln",) + bgt)
-        t.insert("end", time.strftime("%H:%M:%S") + "  ", ("ts",) + bgt)
-        t.insert("end", text + " \n", (("err",) if bad else ("msg",)) + bgt)
-        lines = int(t.index("end-1c").split(".")[0])
-        if lines > 500:
-            t.delete("1.0", "%d.0" % (lines - 500))
-        t.see("end")
-        t.config(state="disabled")
-
-    def bg(self, work, done=None):
-        def run():
+        def work():
+            error = None
             try:
-                res = work()
+                download_update(info["exe_sha256"], new, progress)
+                swap_exe(exe, new)
             except Exception as e:
-                self.log("ERROR: %s" % e)
+                error = str(e)
+                try:
+                    os.remove(new)
+                except OSError:
+                    pass
+            self.bus.run.emit(lambda: done(error))
+        self.background(work)
+
+    def quit_app(self):
+        self.quitting = True
+        self.close()
+        QApplication.quit()
+
+    # ----- performance: anti-AFK, efficiency, memory, graphics, FastFlags -----
+    def build_extra_tab(self, tabs):
+        page = QWidget()
+        form = QFormLayout(page)
+        form.setRowWrapPolicy(QFormLayout.WrapLongRows)
+        scroll = QScrollArea(widgetResizable=True, frameShape=QFrame.NoFrame)
+        scroll.setWidget(page)
+        tabs.addTab(scroll, "Performance")
+        perf = self.perf()
+        self.throttle, self.thr_lock = Throttle(), threading.Lock()
+        self.mem = Cleaner(self)
+        self.gfx, self.gfx_loading = {}, False
+        self.gfx_timer = QTimer(self, interval=600, singleShot=True)
+        self.gfx_timer.timeout.connect(self.apply_gfx)
+
+        def heading(text):
+            form.addRow(QLabel("<b style='color:#a9c0ff'>%s</b>" % text))
+
+        def button(title, slot):
+            b = QPushButton(title)
+            b.clicked.connect(lambda _=False: slot())
+            form.addRow(b)
+
+        def check(title, value, save, tip=""):
+            box = QCheckBox(title)
+            box.setChecked(bool(value))
+            box.setToolTip(tip)
+            box.toggled.connect(save)
+            form.addRow(box)
+            return box
+
+        def number(title, value, low, high, save):
+            spin = QSpinBox(minimum=low, maximum=high, value=int(value))
+            spin.valueChanged.connect(save)
+            form.addRow(title, spin)
+            return spin
+
+        def choice(title, items, value, save):
+            box = QComboBox()
+            box.addItems(items)
+            box.setCurrentText(value)
+            box.currentTextChanged.connect(save)
+            form.addRow(title, box)
+            return box
+
+        def keep(key):
+            return lambda v: self.save_value("perf", key, v)
+
+        heading("Anti-AFK")
+        check("Anti-AFK", self.settings.get("antiafk"), lambda v: self.save_value(None, "antiafk", v))
+        number("Anti-AFK every, min", self.settings.get("afk_minutes", 10), 1, 19,
+               lambda v: self.save_value(None, "afk_minutes", v))
+
+        heading("Efficiency mode")
+        check("Efficiency mode for all Roblox clients", perf["eff_on"], keep("eff_on"),
+              "Like in Task Manager: efficient cores, low CPU and memory priority.")
+        button("Check clients", self.check_clients)
+
+        heading("Memory (RAM)")
+        self.ram_label = QLabel(wordWrap=True)
+        self.ram_bar = QProgressBar(maximum=100, textVisible=False)
+        self.ram_bar.setFixedHeight(10)
+        form.addRow(self.ram_label)
+        form.addRow(self.ram_bar)
+        button("Clean memory", self.clean_now)
+        check("Auto-clean when RAM is high", perf["mem_auto"], keep("mem_auto"),
+              "Checks every second, cleans at most once a minute.")
+        number("Clean above, % RAM", perf["mem_pct"], 30, 99, keep("mem_pct"))
+        number("Also clean every, min (0 = off)", perf["mem_every"], 0, 1440, keep("mem_every"))
+        check("Trim running programs (working sets)", perf["mem_trim"], keep("mem_trim"))
+        check("Empty the system file cache", perf["mem_cache"], keep("mem_cache"), "Needs administrator rights.")
+        check("Flush modified pages", perf["mem_modified"], keep("mem_modified"), "Needs administrator rights.")
+        self.mem_status = QLabel(wordWrap=True)
+        form.addRow(self.mem_status)
+
+        heading("CPU priority")
+        choice("Process priority", list(PRIORITIES), self.settings.get("priority", "Normal"),
+               lambda v: self.save_value(None, "priority", v))
+        check("Apply automatically after launch", self.settings.get("auto_priority"),
+              lambda v: self.save_value(None, "auto_priority", v))
+        button("Apply to running clients", self.apply_priority)
+
+        heading("Low-load mode (AFK farming)")
+        self.thr_box = check("Keep all Roblox clients light", perf["thr_on"], keep("thr_on"))
+        self.thr_spin = number("Max CPU for all clients together, %", perf["thr_cpu"], 5, 100, keep("thr_cpu"))
+        button("Minimal load", self.minimal_load)
+
+        heading("Roblox graphics")
+
+        def changed(key):
+            if self.gfx_loading:
                 return
-            if done:
-                self.q.put(lambda: done(res))
+            if key == "preset":
+                chosen = GFX_PRESETS.get(self.gfx["preset"].currentText())
+                if chosen:
+                    self.load_gfx(dict({k: chosen[k] for k in ("gq", "tex", "aa", "grass", "union", "light",
+                                                                "sky", "api")},
+                                       frm_on=False, mesh_on=False, dpi=False))
+            elif key not in ("fps", "mute"):
+                self.load_gfx({"preset": P_CUSTOM})
+            self.gfx_timer.start()
 
-        threading.Thread(target=run, daemon=True).start()
+        def gfx_check(key, title, tip=""):
+            self.gfx[key] = check(title, perf[key], lambda _, k=key: changed(k), tip)
 
-    def set_app_icon(self):
-        # set again after the window is mapped, otherwise the taskbar may keep the default Tk feather
-        path = resource_path("icon.ico")
-        try:
-            self.root.iconbitmap(path)
-        except Exception:
-            pass
-        try:
-            if Image is not None and ImageTk is not None:
-                self._app_icon = ImageTk.PhotoImage(Image.open(path).convert("RGBA").resize((64, 64)))
-                self.root.iconphoto(True, self._app_icon)
-        except Exception:
-            pass
+        def gfx_number(key, title, low, high):
+            self.gfx[key] = number(title, perf[key], low, high, lambda _, k=key: changed(k))
 
-    def setup_tray(self):
-        self.tray = None
-        if pystray is None or Image is None:
-            return
-        try:
-            try:
-                img = Image.open(resource_path("icon.ico")).convert("RGBA")
-            except Exception:
-                img = Image.new("RGBA", (64, 64), ACCENT)
-            menu = pystray.Menu(
-                pystray.MenuItem("Open", lambda *_: self.q.put(self.show_window), default=True),
-                pystray.MenuItem("Exit", lambda *_: self.q.put(self.close)))
-            self.tray = pystray.Icon("AccountManager", img, APP_TITLE, menu)
-            self.tray.run_detached()
-        except Exception:
-            self.tray = None
+        def gfx_choice(key, title, items):
+            self.gfx[key] = choice(title, items, perf[key], lambda _, k=key: changed(k))
 
-    def on_window_close(self):
-        # the X button hides the window to the tray; Exit in the tray menu really closes the app
-        if self.tray is None:
-            self.close()
-        else:
-            self.root.withdraw()
+        gfx_choice("preset", "Preset", [P_DEFAULT, P_LIGHT, P_LOW, P_LOWEST, P_CUSTOM])
+        gfx_number("fps", "FPS limit (0 = off)", 0, 1000)
+        gfx_check("mute", "Start without sound")
+        gfx_choice("gq", "Graphics quality", GQ_OPTS)
+        gfx_choice("tex", "Textures", TEX_OPTS)
+        gfx_choice("aa", "Anti-aliasing", AA_OPTS)
+        gfx_check("mesh_on", "Mesh detail", "Very low levels can hide meshes.")
+        gfx_number("mesh", "Mesh level (1 - 5)", 1, 5)
+        gfx_check("frm_on", "FRM quality override")
+        gfx_number("frm", "FRM level (1 - 21)", 1, 21)
+        gfx_check("grass", "Remove grass")
+        gfx_check("union", "Lowest detail for distant union parts")
+        gfx_check("sky", "Plain grey sky")
+        gfx_check("dpi", "Preserve rendering quality with display scaling")
+        gfx_choice("api", "Graphics API", [DEF, "Direct3D 11", "Vulkan", "OpenGL"])
+        button("Restore Roblox defaults", self.restore_gfx)
 
-    def show_window(self):
-        self.root.deiconify()
-        self.root.state("normal")
-        self.root.lift()
-        self.root.focus_force()
+        heading("Custom FastFlags")
+        self.flags_box = QPlainTextEdit(self.flags_json(perf.get("custom_flags") or {}))
+        self.flags_box.setMinimumHeight(200)
+        self.flags_box.setPlaceholderText('{\n    "FFlagDebugSkyGray": "True"\n}')
+        form.addRow(self.flags_box)
+        self.flags_status = QLabel("Saved as soon as the JSON is valid.", wordWrap=True)
+        form.addRow(self.flags_status)
+        self.flags_timer = QTimer(self, interval=700, singleShot=True)
+        self.flags_timer.timeout.connect(self.save_flags)
+        self.flags_box.textChanged.connect(self.flags_timer.start)
+        button("Import JSON file...", self.import_flags)
+        button("Export JSON file...", self.export_flags)
+        button("Flags Roblox currently sets...", self.browse_flags)
 
-    def pump(self):
-        if K32.WaitForSingleObject(self.quit_evt, 0) == 0:
-            self.close()
-            return
-        while True:
-            try:
-                fn = self.q.get_nowait()
-            except queue.Empty:
-                break
-            try:
-                fn()
-            except Exception:
-                traceback.print_exc()
-        self.root.after(200, self.pump)
+        self.ram_timer = QTimer(self, interval=2000)
+        self.ram_timer.timeout.connect(self.update_ram)
+        self.ram_timer.start()
+        threading.Thread(target=self.mem_loop, daemon=True).start()
 
-    def close(self):
-        self.stopping = True
-        tray = getattr(self, "tray", None)
-        if tray is not None:
-            try:
-                tray.stop()
-            except Exception:
-                pass
-        try:
-            for uid in list(self.sess_open):
-                self.sess_close(uid)
-            save_sessions(self.stats_db)
-        except Exception:
-            pass
-        proc = self.login_proc
-        if proc is not None and proc.poll() is None:
-            proc.terminate()
-        if self.helper:
-            try:
-                self.helper_request({"cmd": "quit"}, 2)
-            except Exception:
-                pass
-        if self.lay_kh:
-            self.lay_kh.stop()
-        if self.lay_hk:
-            self.lay_hk.stop()
-        if self.macro_win:
-            self.macro_win.close()
-        try:
-            self.throttle.uncap()
-        except Exception:
-            pass
-        if getattr(self, "_launch_save", None):
-            try:
-                self._write_launch_fields()
-            except Exception:
-                pass
-        keep = (self.multi.active and bool(self.opts.get("keep_multi"))
-                and K32.WaitForSingleObject(self.quit_evt, 0) != 0)
-        self.multi.stop()
-        if keep:
-            try:
-                spawn_multi_holder()
-            except Exception:
-                pass
-        self.root.destroy()
+    def perf(self):
+        return dict(PERF_DEFAULTS, **(self.settings.get("perf") or {}))
 
-    def update_multi_label(self):
-        if self.multi.active:
-            self.multi_label.config(text="Multi-instance: ACTIVE", fg=OK_GREEN)
-        else:
-            self.multi_label.config(text="Multi-instance: NOT ACTIVE", fg=BAD_RED)
+    def load_gfx(self, values):
+        self.gfx_loading = True
+        for key, value in values.items():
+            widget = self.gfx.get(key)
+            if isinstance(widget, QCheckBox):
+                widget.setChecked(bool(value))
+            elif isinstance(widget, QSpinBox):
+                widget.setValue(int(value))
+            elif widget is not None:
+                widget.setCurrentText(value)
+        self.gfx_loading = False
 
-    def multi_watch_loop(self):
-        # Multi-instance was NOT ACTIVE because Roblox was already running: once no Roblox client is left,
-        # take over the singleton objects without restarting the app.
-        while not self.stopping:
-            time.sleep(1 if self.multi.active else 0.25)
-            try:
-                if self.multi.active or self.launching:
-                    continue
-                if list_roblox_pids():
-                    continue
-                if self.multi.start():
-                    self.log("Roblox was closed - Multi-instance is now active.")
-                    self.q.put(self.update_multi_label)
-            except Exception:
-                pass
-
-    def restart_multi(self):
-        self.multi.start()
-        self.update_multi_label()
-        self.log("Multi is active." if self.multi.active else "Roblox is still running. Close it or press Close all Roblox.")
-
-    def close_all_roblox(self):
-        if not messagebox.askyesno("Close Roblox", "Close ALL running Roblox clients?"):
-            return
-        kill_roblox()
-        self.wanted.clear()
-        self.procs.clear()
-        self.log("Closing Roblox...")
-        self.root.after(1500, self.restart_multi)
-
-    # ---------- live data ----------
-    def alive_procs(self):
-        return {uid: p for uid, p in self.procs.items() if p.poll() is None}
-
-    def live_loop(self):
-        last = 0.0
-        while not self.stopping:
-            now = time.time()
-            if now - last >= max(5, self.opts.get("status_every", 30)):
-                last = now
-                try:
-                    self.refresh_live_data()
-                except Exception:
-                    pass
-            time.sleep(1)
-
-    def stats_loop(self):
-        while not self.stopping:
-            try:
-                snap = collect_stats()
-                frames, hw = {}, None
-                if snap and self.current_tab == "monitor":   # only grab screenshots while the Monitor tab is open
-                    hw = find_window_map(set(snap))
-                    for pid, hwnd in hw.items():
-                        frames[pid] = capture_window(hwnd)
-                self.q.put(lambda s=snap, fr=frames, h=hw: self.apply_stats(s, fr, h))
-            except Exception:
-                pass
-            time.sleep(2)
-
-    def refresh_live_data(self):
-        ids = [a["id"] for a in self.accounts]
-        if not ids:
-            return
-        missing = [i for i in ids if i not in self.avatars and i not in self.avatar_tried]
-        if missing:
-            self.avatar_tried.update(missing)
-            try:
-                for uid, url in fetch_avatar_urls(missing).items():
-                    try:
-                        data = requests.get(url, timeout=15).content
-                        self.q.put(lambda uid=uid, data=data: self._set_avatar(uid, data))
-                    except Exception:
-                        pass
-            except Exception:
-                pass
-        if self.opts.get("show_status", True):
-            cookie = None
-            for a in self.accounts:
-                try:
-                    cookie = load_cookie(a["id"])
-                    break
-                except Exception:
-                    continue
-            if cookie:
-                pres = fetch_presence(cookie, ids)
-                self.q.put(lambda: self._set_presence(pres))
-        for uid, proc in list(self.alive_procs().items()):
-            try:
-                own = fetch_presence_full(load_cookie(uid), [uid])
-            except Exception:
-                continue
-            if own:
-                info = own.get(uid) or {}
-                self.q.put(lambda u=uid, i=info, pid=proc.pid: self._set_ingame(u, i.get("type", 0), pid, i))
-        if self.opts.get("relaunch_left"):
-            # every account asks for its OWN presence (others may hide theirs), used to notice "left the game"
-            for uid in list(self.wanted):
-                try:
-                    own = fetch_presence(load_cookie(uid), [uid])
-                    if own:
-                        self.notgame[uid] = 0 if own.get(uid) == 2 else self.notgame.get(uid, 0) + 1
-                except Exception:
-                    pass
-
-    def _set_avatar(self, uid, data):
-        try:
-            if Image is not None:
-                full = Image.open(io.BytesIO(data)).convert("RGBA")
-                self.avatar_pil[uid] = full
-                for k in [k for k in self.lay_av_cache if k[0] == uid]:
-                    del self.lay_av_cache[k]
-                img = circle_photo(full, 40)
-            else:
-                img = tk.PhotoImage(data=base64.b64encode(data)).subsample(2)
-        except Exception:
-            return
-        self.avatars[uid] = img
-        if self.current_tab == "layout":
-            self.lay_draw()
-        if self.current_tab in ("layout", "presets"):
-            self.pre_redraw_soon()
-        card = self.rows.get(uid)
-        if card:
-            card.avatar = img
-            card.redraw()
-
-    def _set_ingame(self, uid, typ, pid, info=None):
-        # time in a game counts from the moment the client is seen in a game; leaving (kick, crash) or a new
-        # client process for the same account starts it over
-        self.own_pres[uid] = typ
-        cur = self.ingame_since.get(uid)
-        if typ == 2:
-            if cur is None or cur[0] != pid:
-                self.ingame_since[uid] = (pid, time.time())
-            self.sess_track(uid, info or {})
-        else:
-            self.ingame_since.pop(uid, None)
-            self.sess_close(uid)
-        self.update_row(uid)
-
-    def _set_presence(self, pres):
-        self.presence.update(pres)
-        for uid in list(self.rows):
-            self.update_row(uid)
-
-    def apply_stats(self, snap, frames=None, hwnds=None):
-        self.stats = snap
-        if hwnds is not None:
-            self.mon_hwnd = hwnds
-        now = time.time()
-        self.sess_beat(now)
-        for pid, (cpu, mem) in snap.items():
-            h = self.mon_hist.get(pid)
-            if h is None:
-                h = self.mon_hist[pid] = {"cpu": deque(maxlen=MON_HIST), "mem": deque(maxlen=MON_HIST)}
-                try:
-                    self.mon_start[pid] = psutil.Process(pid).create_time()
-                except Exception:
-                    self.mon_start[pid] = now
-            h["cpu"].append(cpu if cpu is not None else 0.0)
-            h["mem"].append(mem)
-        for pid in list(self.mon_hist):
-            if pid not in snap:
-                self.mon_hist.pop(pid, None)
-                self.mon_photo.pop(pid, None)
-                self.mon_frame.pop(pid, None)
-                self.mon_hwnd.pop(pid, None)
-                self.mon_start.pop(pid, None)
-        for pid, im in (frames or {}).items():
-            if pid in snap and im is not None:
-                try:
-                    self.mon_photo[pid] = ImageTk.PhotoImage(im)
-                    self.mon_frame[pid] = im
-                    self.mon_frame_ver[pid] = self.mon_frame_ver.get(pid, 0) + 1
-                except Exception:
-                    pass
-        for uid, p in list(self.procs.items()):
-            if p.poll() is not None:
-                a = self.find(uid)
-                self.log("[%s] Roblox closed" % (a["name"] if a else uid))
-                del self.procs[uid]
-                self.started.pop(uid, None)
-                self.ingame_since.pop(uid, None)
-                self.sess_close(uid)
-        self.update_totals()
-        for uid in list(self.rows):
-            self.update_row(uid)
-        self.update_monitor()
-        self.update_ram_label()
-        self.update_home()
-
-    def update_totals(self):
-        alive = self.alive_procs()
-        pids = [p.pid for p in alive.values() if p.pid in self.stats] or list(self.stats.keys())
-        n = len(pids)
-        cpus = [self.stats[p][0] for p in pids if self.stats[p][0] is not None]
-        mem = sum(self.stats[p][1] for p in pids)
-        self.st_running[0].config(text="%d / %d" % (len(alive), len(self.accounts)))
-        self.st_running[1].config(text="%d window(s)" % len(self.stats))
-        if cpus:
-            self.st_cpu[0].config(text="%.1f%%" % sum(cpus))
-            self.st_cpu[1].config(text="avg %.1f%%" % (sum(cpus) / len(cpus)))
-        else:
-            self.st_cpu[0].config(text="-")
-            self.st_cpu[1].config(text="no psutil" if not psutil else "")
-        self.st_mem[0].config(text="%d MB" % mem)
-        self.st_mem[1].config(text="avg %d MB" % (mem / n) if n else "")
-
-    # ---------- account actions ----------
-    def copy_info(self, kind):
-        lines = []
-        for a in self.selected_accounts():
-            password = dec_text(a.get("password", ""))
-            if kind in ("pass", "both") and not password:
-                self.log("No saved password for %s (re-add the account and type the password)" % a["name"])
-                continue
-            if kind == "name":
-                lines.append(a["name"])
-            elif kind == "pass":
-                lines.append(password)
-            elif kind == "both":
-                lines.append("%s:%s" % (a["name"], password))
-            else:
-                lines.append(a["profile"])
-        if lines:
-            self.root.clipboard_clear()
-            self.root.clipboard_append("\n".join(lines))
-            self.log("Copied %d line(s) to clipboard." % len(lines))
-
-    def open_profile(self):
-        for a in self.selected_accounts():
-            os.startfile(a["profile"])
-
-    def add_account(self):
-        self.log("Login window opened...")
-        threading.Thread(target=self.add_worker, daemon=True).start()
-
-    def relogin_selected(self):
-        accs = self.selected_accounts()
-        if len(accs) != 1:
-            self.log("Select exactly one account to re-login.")
-            return
-        self.log("[%s] re-login window opened..." % accs[0]["name"])
-        threading.Thread(target=self.add_worker, args=(accs[0],), daemon=True).start()
-
-    def add_worker(self, target=None):
-        fd, tmp = tempfile.mkstemp(suffix=".txt")
-        os.close(fd)
-        try:
-            cmd = [sys.executable] + ([] if getattr(sys, "frozen", False) else [os.path.abspath(__file__)]) + ["--login", tmp]
-            if target:
-                cmd.append(target["name"])
-            self.login_proc = subprocess.Popen(cmd, stderr=subprocess.PIPE, text=True)
-            _, err = self.login_proc.communicate()
-            with open(tmp, "r", encoding="utf-8") as f:
-                raw = f.read().strip()
-            if not raw:
-                if "WEBVIEW_MISSING" in (err or ""):
-                    self.log("pywebview is not installed (pip install pywebview). Paste the cookie instead.")
-                    self.q.put(self.add_by_cookie)
-                else:
-                    self.log("Login cancelled. See RobloxMultiData/login_error.log")
-                return
-            try:
-                data = json.loads(raw)
-            except ValueError:
-                data = {"cookie": raw, "password": ""}
-            self.finish_add(data.get("cookie", "").strip(), data.get("password", ""),
-                            target["id"] if target else None)
-        except Exception as e:
-            self.log("Add failed: %s" % e)
-        finally:
-            if os.path.exists(tmp):
-                os.remove(tmp)
-
-    def add_by_cookie(self):
-        cookie = simpledialog.askstring("Add by cookie", "Paste the .ROBLOSECURITY cookie:", parent=self.root)
-        if cookie and cookie.strip():
-            threading.Thread(target=self._add_by_cookie_worker, args=(cookie.strip(),), daemon=True).start()
-
-    def _add_by_cookie_worker(self, cookie):
-        try:
-            self.finish_add(cookie, "")
-        except Exception as e:
-            self.log("Add failed: %s" % e)
-
-    def finish_add(self, cookie, password, expect_uid=None):
-        user_id, name, display = get_user_full(cookie)
-        if expect_uid is not None and user_id != expect_uid:
-            self.log("Re-login cancelled: you logged into %s, which is a different account. Nothing was changed." % name)
-            return
-        save_cookie(user_id, cookie)
-
-        def apply():
-            old = self.find(user_id)
-            entry = {
-                "id": user_id, "name": name, "display": display,
-                "profile": "https://www.roblox.com/users/%d/profile" % user_id,
-                "password": enc_text(password) if password else (old.get("password", "") if old else ""),
-                "note": old.get("note", "") if old else "",
-                "group": old.get("group", "") if old else "",
-                "last_used": old.get("last_used") if old else None,
-            }
-            if old:
-                self.accounts[self.accounts.index(old)] = entry
-            else:
-                self.accounts.append(entry)
-            self.invalid.discard(user_id)
-            save_accounts(self.accounts)
-            self.refresh_list()
-            self.log("%s: %s" % ("Login updated" if old else "Added", name))
-            threading.Thread(target=self.refresh_live_data, daemon=True).start()
-
-        self.q.put(apply)
-
-    def edit_selected(self):
-        accs = self.selected_accounts()
-        if not accs:
-            self.log("Select an account to edit.")
-            return
-        dlg = tk.Toplevel(self.root, bg=BG2)
-        dlg.title("Edit")
-        dlg.transient(self.root)
-        dlg.grab_set()
-        group = tk.StringVar(value=accs[0].get("group", ""))
-        note = tk.StringVar(value=accs[0].get("note", "") if len(accs) == 1 else "")
-        mklabel(dlg, "Editing %d account(s)" % len(accs), font=FONT_B).grid(row=0, column=0, columnspan=2, padx=16, pady=12)
-        mklabel(dlg, "Group").grid(row=1, column=0, sticky="w", padx=16, pady=4)
-        mkentry(dlg, group, 28).grid(row=1, column=1, padx=16)
-        mklabel(dlg, "Description").grid(row=2, column=0, sticky="w", padx=16, pady=4)
-        ne = mkentry(dlg, note, 28)
-        ne.grid(row=2, column=1, padx=16)
-        if len(accs) != 1:
-            ne.config(state="disabled")
-
-        def save():
-            for a in accs:
-                a["group"] = group.get().strip()
-                if len(accs) == 1:
-                    a["note"] = note.get().strip()
-            save_accounts(self.accounts)
-            dlg.destroy()
-            self.refresh_list()
-
-        mkbtn(dlg, "Save", save, "accent").grid(row=3, column=0, columnspan=2, pady=16)
-
-    def remove_selected(self):
-        ids = list(self.sel)
-        if not ids or not messagebox.askyesno("Remove", "Remove %d account(s)?" % len(ids)):
-            return
-        for i in ids:
-            delete_cookie(i)
-        self.accounts = [a for a in self.accounts if a["id"] not in ids]
-        self.sel.clear()
-        save_accounts(self.accounts)
-        self.refresh_list()
-        self.log("Removed %d account(s)." % len(ids))
-
-    def check_selected(self):
-        accs = self.selected_accounts() or list(self.accounts)
-        if not accs:
-            return
-        self.log("Checking %d cookie(s)..." % len(accs))
+    def apply_gfx(self):
+        data = load_settings()
+        perf = dict(PERF_DEFAULTS, **(data.get("perf") or {}))
+        for key, widget in self.gfx.items():
+            perf[key] = (widget.isChecked() if isinstance(widget, QCheckBox) else
+                         widget.value() if isinstance(widget, QSpinBox) else widget.currentText())
+        written = sorted(perf.get("custom_flags") or {})
+        self.save_value(None, "perf", perf)
 
         def work():
-            for a in accs:
-                try:
-                    get_user_full(load_cookie(a["id"]))
-                    self.q.put(lambda u=a["id"]: (self.invalid.discard(u), self.update_row(u)))
-                    self.log("[%s] cookie OK" % a["name"])
-                except Exception as e:
-                    self.q.put(lambda u=a["id"]: (self.invalid.add(u), self.update_row(u)))
-                    self.log("[%s] cookie INVALID: %s" % (a["name"], e))
-            self.log("Check finished.")
+            count = apply_roblox_settings(perf)
 
-        threading.Thread(target=work, daemon=True).start()
+            def done():
+                self.save_value("perf", "custom_written", written)
+                self.log("Roblox settings saved for %d install(s). "
+                         "They apply to clients started from now on." % count)
+            self.bus.run.emit(done)
+        self.background(work)
 
-    # ---------- launching ----------
-    def launch_selected(self):
-        self.start_launch([a["id"] for a in self.selected_accounts()])
+    def restore_gfx(self):
+        keys = list(self.gfx)
+        self.load_gfx({k: PERF_DEFAULTS[k] for k in keys})
+        self.gfx_timer.start()
 
-    def launch_all(self):
-        self.start_launch([a["id"] for a in self.accounts])
+    def minimal_load(self):
+        self.gfx["fps"].setValue(10)
+        self.gfx["preset"].setCurrentText(P_LOWEST)
+        self.thr_box.setChecked(True)
+        self.thr_spin.setValue(15)
+        self.log("Minimal load set. Restart running clients to apply the FPS cap and graphics.")
 
-    def start_launch(self, ids):
-        if self.launching:
-            self.log("A launch is already in progress.")
-            return
-        if not ids:
-            self.log("Select accounts on the left first.")
-            return
-        if not self.multi.active and not messagebox.askyesno(
-            "Multi not active", "Multi is NOT active, new clients will close the old ones. Launch anyway?"
-        ):
-            return
-        fields = (self.mode.get(), self.place.get(), self.job.get(), self.private.get(), self.player.get())
-        prio = self.priority.get() if self.auto_prio.get() else None
-        self.launching = True
-        threading.Thread(target=self.launch_worker, args=(ids, fields, self.get_delay(), prio), daemon=True).start()
+    @staticmethod
+    def flags_json(flags):
+        return json.dumps({k: flag_text(v) for k, v in sorted(flags.items())}, indent=4) if flags else ""
 
-    def launch_wait(self, seconds, gen):
-        # sleep that ends early (False) when Stop all was pressed
-        end = time.time() + seconds
-        while time.time() < end:
-            if self.launch_gen != gen:
-                return False
-            time.sleep(0.2)
-        return self.launch_gen == gen
+    @staticmethod
+    def parse_flags(text):
+        data = json.loads(text) if text.strip() else {}
+        if not isinstance(data, dict):
+            raise ValueError('it must be an object like {"Name": "Value"}')
+        return flags_clean(data)
 
-    def launch_worker(self, ids, fields, delay, prio):
-        gen = self.launch_gen
-        names = {a["id"]: a["name"] for a in self.accounts}
+    def save_flags(self):
         try:
+            flags, bad = self.parse_flags(self.flags_box.toPlainText())
+        except ValueError as e:
+            self.flags_status.setStyleSheet("color: #f07a82")
+            return self.flags_status.setText("Invalid JSON, not saved yet: %s" % e)
+        self.save_value("perf", "custom_flags", flags)
+        self.flags_status.setStyleSheet("color: #35c46f")
+        self.flags_status.setText("%d flag(s) saved.%s" % (len(flags), "  %d skipped." % bad if bad else ""))
+        self.gfx_timer.start()
+
+    def add_flags(self, items):
+        try:
+            current = self.parse_flags(self.flags_box.toPlainText())[0]
+        except ValueError as e:
+            return QMessageBox.warning(self, "Custom FastFlags", "Fix the JSON in the box first: %s" % e)
+        current.update(flags_clean(items)[0])
+        self.flags_box.setPlainText(self.flags_json(current))
+
+    def import_flags(self):
+        path, _ = QFileDialog.getOpenFileName(self, "Import JSON", "", "JSON (*.json);;All files (*.*)")
+        if not path:
+            return
+        try:
+            with open(path, encoding="utf-8") as f:
+                items = self.parse_flags(f.read())[0]
+        except (OSError, ValueError) as e:
+            return QMessageBox.critical(self, "Import JSON", "Cannot import: %s" % e)
+        self.add_flags(items)
+
+    def export_flags(self):
+        path, _ = QFileDialog.getSaveFileName(self, "Export JSON", "fastflags.json", "JSON (*.json)")
+        if path:
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(self.flags_box.toPlainText().strip() or "{}")
+
+    def browse_flags(self):
+        dlg = QDialog(self)
+        dlg.setWindowTitle("Flags Roblox currently sets")
+        dlg.resize(820, 560)
+        col = QVBoxLayout(dlg)
+        search = QLineEdit(placeholderText="Search")
+        status = QLabel("Loading...")
+        table = QTableWidget(0, 4)
+        table.setHorizontalHeaderLabels(["Name", "Roblox value", "Allowed", "What it does"])
+        table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        table.horizontalHeader().setStretchLastSection(True)
+        table.setColumnWidth(0, 340)
+        add = QPushButton("Add selected", objectName="accent", autoDefault=False)
+        for widget in (search, table, status, add):
+            col.addWidget(widget)
+        flags, alive = {}, [True]
+
+        def fill(*_):
+            want = search.text().strip().lower()
+            names = [k for k in sorted(flags) if want in k.lower() or want in FLAG_NOTES.get(k, "").lower()]
+            table.setRowCount(min(len(names), 3000))
+            for row, k in enumerate(names[:3000]):
+                for c, text in enumerate((k, flag_text(flags[k]),
+                                          "yes" if k in KNOWN_ALLOWED_FLAGS else "?",
+                                          FLAG_NOTES.get(k, "no description available"))):
+                    table.setItem(row, c, QTableWidgetItem(text))
+            status.setText("%d of %d shown" % (table.rowCount(), len(flags)))
+
+        def load():
             try:
-                apply_roblox_settings(self.settings.get("perf"))
+                r = requests.get(FLAGS_URL, headers=UA, timeout=20)
+                r.raise_for_status()
+                js = r.json()
+                found = js.get("applicationSettings", js)
             except Exception:
-                pass
-            params, desc, place = resolve_launch(*fields)
-            if place:
-                gname = game_name(place)
-                if gname:
-                    self.log("Game selected: %s (%s)." % (gname, place))
-                if fields[0] == "server" and not fields[2].strip():
-                    self.log("Server selected: %s" % params["gameId"])
-                if place not in self.settings["recent_places"]:
-                    self.settings["recent_places"] = ([place] + self.settings["recent_places"])[:15]
-                    save_settings(self.settings)
-                    self.q.put(lambda: self.place_box.configure(values=self.settings["recent_places"]))
-            self.log("Launching %d account(s): %s" % (len(ids), desc))
-            for n, uid in enumerate(ids):
-                if self.launch_gen != gen:
-                    self.log("Launch cancelled.")
-                    break
-                name = names.get(uid, uid)
-                self.launch_one(uid, params, desc, prio, name, manual=True, gen=gen)
-                if n < len(ids) - 1 and not self.launch_wait(delay, gen):
-                    self.log("Launch cancelled.")
-                    break
-        except Exception as e:
-            self.log("ERROR: %s" % e)
-        finally:
-            self.log("Launch sequence finished.")
-            self.launching = False
+                return self.bus.run.emit(lambda: alive[0] and status.setText("Could not load the list."))
+            self.bus.run.emit(lambda: alive[0] and (flags.update(found), fill()))
 
-    def on_main(self, fn, timeout=10):
-        # run fn in the Tk thread and wait for its result (for worker threads that must read Tk variables)
-        box, done = {}, threading.Event()
+        def pick():
+            items = {table.item(i.row(), 0).text(): flags[table.item(i.row(), 0).text()]
+                     for i in table.selectionModel().selectedRows()}
+            if items:
+                self.add_flags(items)
+                status.setText("%d added to the box" % len(items))
 
-        def run():
+        search.textChanged.connect(fill)
+        add.clicked.connect(lambda _=False: pick())
+        table.itemDoubleClicked.connect(lambda _: pick())
+        self.background(load)
+        dlg.exec()
+        alive[0] = False
+        dlg.deleteLater()
+
+    def mem_config(self):
+        perf = self.perf()
+        return {k: perf["mem_" + k] for k in ("auto", "pct", "every", "trim", "cache", "modified")}
+
+    def clean_now(self):
+        if not self.mem.cleaning:
+            self.log("Cleaning memory...")
+            self.background(self.mem.run_clean, self.mem_config(), False)
+
+    def mem_loop(self):
+        last_auto, timer, previous = 0.0, time.time(), None
+        while not self.closing.wait(1):
             try:
-                box["r"] = fn()
+                cfg, now = self.mem_config(), time.time()
+                if cfg != previous:
+                    previous, timer = cfg, now
+                    if cfg["auto"] or cfg["every"] > 0:
+                        self.mem.prewarm_helper()
+                if self.mem.cleaning:
+                    continue
+                if cfg["auto"] and now - last_auto >= 60 and ram_info()[0] >= cfg["pct"]:
+                    last_auto = now
+                    self.mem.run_clean(cfg, True)
+                elif cfg["every"] > 0 and now - timer >= cfg["every"] * 60:
+                    timer = now
+                    self.mem.run_clean(cfg, True)
             except Exception as e:
-                box["e"] = e
-            finally:
-                done.set()
+                self.log("Memory clean failed: %s" % e)
 
-        self.q.put(run)
-        if not done.wait(timeout):
-            raise RuntimeError("the manager window did not answer")
-        if "e" in box:
-            raise box["e"]
-        return box.get("r")
+    def update_ram(self):
+        if not self.ram_label.isVisible():
+            return
+        pct, used, total, _free = ram_info()
+        roblox = sum(m for _c, m in self.last_stats.values()) / 1024.0
+        self.ram_label.setText("RAM in use: %d%%  (%.2f GB of %.2f GB)  -  Roblox: %.2f GB"
+                               % (pct, used, total, roblox))
+        self.ram_bar.setValue(int(pct))
+        if self.mem.last:
+            when, freed = self.mem.last
+            self.mem_status.setText("Last clean %s, freed %d MB."
+                                    % (time.strftime("%H:%M:%S", time.localtime(when)), freed))
+
+    def check_clients(self):
+        def work():
+            pids = sorted(list_roblox_pids())
+            for line in [client_report(pid) for pid in pids] or ["No Roblox clients are running."]:
+                self.log(line)
+        self.background(work)
+
+    def apply_priority(self):
+        label = self.settings.get("priority", "Normal")
+
+        def work():
+            pids = list(list_roblox_pids())
+            if not pids:
+                return self.log("No Roblox clients are running.")
+            count = set_priority(pids, label)
+            self.log("Priority '%s' changed on %d of %d client(s)." % (label, count, len(pids)))
+        self.background(work)
+
+    def save_value(self, section, key, value):
+        data = load_settings()
+        if section:
+            data[section] = dict(data.get(section) or {}, **{key: value})
+        else:
+            data[key] = value
+        save_settings(data)
+        self.settings = data
+
+    def afk_loop(self):
+        last = time.time()
+        while not self.closing.wait(1):
+            minutes = float(self.settings.get("afk_minutes", 10))
+            if not self.settings.get("antiafk") or time.time() - last < minutes * 60:
+                continue
+            last = time.time()
+            try:
+                opts = self.options()
+                count = afk_input(list_roblox_pids(), opts["afk_action"], lock=opts["afk_lock"], log=self.log)
+                if count:
+                    self.log("Anti-AFK: %d window(s)" % count)
+                    self.bus.run.emit(lambda n=count: self.add_afk(n))
+            except Exception as e:
+                self.log("Anti-AFK error: %s" % e)
+
+    def notify(self, event, text):
+        cfg = self.hub.cfg()
+        if cfg["enabled"] and cfg[event] and self.hub.url and self.hub.events.qsize() < 200:
+            self.hub.events.put((event[3:], time.strftime("%H:%M:%S"), text))
+
+    # ----- Discord webhook and bot commands -----
+    def build_webhook_tab(self, tabs):
+        page = QWidget()
+        form = QFormLayout(page)
+        form.setRowWrapPolicy(QFormLayout.WrapLongRows)
+        scroll = QScrollArea(widgetResizable=True, frameShape=QFrame.NoFrame)
+        scroll.setWidget(page)
+        tabs.addTab(scroll, "Webhook")
+        self.hub = DiscordHub(HubApp(self))
+        cfg = self.hub.cfg()
+        self.wh_fields = {}
+        self.wh_timer = QTimer(self, interval=500, singleShot=True)
+        self.wh_timer.timeout.connect(self.wh_save)
+
+        def heading(text):
+            form.addRow(QLabel("<b style='color:#a9c0ff'>%s</b>" % text))
+
+        def hint(text):
+            label = QLabel(text, wordWrap=True)
+            label.setTextFormat(Qt.PlainText)
+            label.setStyleSheet("color: #8a91a6")
+            form.addRow(label)
+
+        def check(key, text, tip):
+            box = QCheckBox(text)
+            box.setChecked(bool(cfg[key]))
+            box.setToolTip(tip)
+            box.toggled.connect(lambda _: self.wh_timer.start())
+            self.wh_fields[key] = box.isChecked
+            form.addRow(box)
+
+        def entry(title, key, tip, secret=False):
+            edit = QLineEdit(dec_text(cfg[key + "_enc"]) if secret else str(cfg[key]))
+            edit.setToolTip(tip)
+            edit.textChanged.connect(lambda _: self.wh_timer.start())
+            self.wh_fields[key] = edit.text
+            if not secret:
+                return form.addRow(title, edit)
+            edit.setEchoMode(QLineEdit.Password)
+            show = QCheckBox("Show")
+            show.toggled.connect(lambda on: edit.setEchoMode(QLineEdit.Normal if on else QLineEdit.Password))
+            line = QHBoxLayout()
+            line.addWidget(edit, 1)
+            line.addWidget(show)
+            form.addRow(title, line)
+
+        def number(title, key, tip):
+            low, high = WH_INTS[key]
+            spin = QSpinBox(minimum=low, maximum=high, value=int(cfg[key]))
+            spin.setToolTip(tip)
+            spin.valueChanged.connect(lambda _: self.wh_timer.start())
+            self.wh_fields[key] = spin.value
+            form.addRow(title, spin)
+
+        def button(title, fn):
+            b = QPushButton(title)
+            b.clicked.connect(lambda _=False: self.wh_run(fn))
+            form.addRow(b)
+
+        heading("Connection")
+        check("enabled", "Enable Discord webhook",
+              "Master switch. When it is off nothing is sent and Discord commands are ignored.")
+        entry("Webhook link", "url", "Channel settings > Integrations > Webhooks. Stored encrypted.", True)
+        entry("Name shown in Discord", "username", "The sender name of the messages.")
+        entry("Ping this user on errors", "mention", "Your Discord user ID. Leave empty for no ping.")
+        button("Send test", self.hub.test)
+        button("Send status now", lambda: self.hub.send_report(False))
+        button("Send screenshots now", lambda: self.hub.send_report(True))
+
+        heading("Tell me when...")
+        check("ev_launch", "an account was launched", "One line per account that started.")
+        check("ev_stop", "an account was closed", "You stopped it, or its window disappeared.")
+        check("ev_relaunch", "an account is relaunched (or given up)", "Needs auto relaunch to be on.")
+        check("ev_error", "something went wrong", "Launch errors. Pings you if a user ID is set.")
+        check("ev_signout", "a saved login stopped working", "Found by the Check button.")
+        check("ev_startup", "the manager started", "Handy to notice that the PC restarted.")
+
+        heading("Status report")
+        check("rep_on", "Send a status report on a timer", "A message with the status below.")
+        number("Every, minutes", "rep_min", "From 1 to 1440.")
+        check("rep_shot", "Attach screenshots to the report", "Minimized windows cannot be captured.")
+        number("Max screenshots per report", "shot_max", "From 1 to 10.")
+        hint("What the status shows:")
+        for key, text in (("rep_summary", "How many accounts are running"), ("rep_multi", "Multi-instance state"),
+                          ("rep_system", "CPU and RAM of the whole PC"),
+                          ("rep_accounts", "A line for every running account"), ("rep_game", "    the game it is in"),
+                          ("rep_uptime", "    how long the client runs"),
+                          ("rep_res", "    CPU and memory of the client"),
+                          ("rep_stopped", "    also the accounts that are not running")):
+            check(key, text, "")
+
+        heading("Control from Discord (optional)")
+        hint("A webhook can only send. To read commands the manager needs a bot:\n"
+             "1) discord.com/developers > New Application > Bot > Reset Token, paste it below.\n"
+             "2) On the Bot page turn on Message Content Intent.\n"
+             "3) OAuth2 > URL Generator: scope bot, permissions View Channels and Read Message History. "
+             "Open the link and add the bot to your server.\n"
+             "4) Enter the channel ID and your own user ID. Only listed users can give commands.")
+        check("cmd_on", "Listen for commands", "Off by default.")
+        entry("Bot token", "token", "Stored encrypted. Never share it.", True)
+        entry("Channel ID", "channel", "The channel where the bot reads commands.")
+        entry("Allowed user IDs", "allowed", "Separated by spaces or commas. Empty = all commands are ignored.")
+        entry("Command prefix", "prefix", "Messages must start with this, e.g. !status")
+        number("Check every, seconds", "poll", "Lower = faster answers.")
+        check("cmd_status", "Allow !status and !accounts", "Read-only.")
+        check("cmd_shot", "Allow !shot", "Anyone allowed can see your game windows.")
+        check("cmd_launch", "Allow !launch", "Starts Roblox on this PC.")
+        check("cmd_stop", "Allow !stop", "Closes accounts.")
+        button("Check bot connection", self.hub.check_bot)
+        hint(WH_HELP.format(p=cfg["prefix"] or "!").replace("`", ""))
+
+    def wh_save(self):
+        self.wh_timer.stop()
+        cfg = self.hub.cfg()
+        for key, read in self.wh_fields.items():
+            if key in ("url", "token"):
+                text = read().strip()
+                if key == "token" and text.startswith("Bot "):
+                    text = text[4:].strip()
+                cfg[key + "_enc"] = enc_text(text)
+            elif key == "prefix":
+                cfg[key] = read().strip()[:3] or "!"
+            else:
+                cfg[key] = read()
+        self.save_value(None, "webhook", dict(cfg))
+        self.hub.refresh()
+
+    def wh_run(self, fn):
+        self.wh_save()
+
+        def work():
+            result = fn()
+            if isinstance(result, str):
+                self.log("Webhook: " + result)
+        self.background(work)
+
+    def stop_account(self, uid):
+        self.wanted.pop(uid, None)
+        proc = self.procs.pop(uid, None)
+        if proc is not None and proc.poll() is None:
+            proc.terminate()
+            name = next((a["name"] for a in self.accounts if a["id"] == uid), uid)
+            self.log("[%s] client closed" % name)
+            self.notify("ev_stop", "[%s] client closed" % name)
+        self.sess_close(uid)
 
     def remote_launch(self, ids, place=None):
-        # the Discord "launch" command: like the Launch button, but without dialogs; returns the answer text
         if self.launching:
             return "A launch is already in progress."
         if not self.multi.active:
-            return "Multi-instance is not active, new clients would close the old ones. Fix that in the manager first."
-
-        def grab():
-            return ((self.mode.get(), self.place.get(), self.job.get(), self.private.get(), self.player.get()),
-                    self.priority.get() if self.auto_prio.get() else None, self.get_delay())
-
-        fields, prio, delay = self.on_main(grab)
+            return "Multi-instance is not active, new clients would close the old ones."
+        accs = [a for a in self.accounts if a["id"] in ids]
+        fields = (self.mode_key(), self.values["game"], self.job.text(), self.values["private"],
+                  self.values["player"])
         if place:
             fields = ("game", place, "", "", "")
         elif fields[0] in ("game", "server"):
             try:
                 parse_place(fields[1])
             except RuntimeError:
-                return "The Launch tab has no Place ID, so add one to the command: `launch name 920587237`."
-        self.launching = True
-        threading.Thread(target=self.launch_worker, args=(ids, fields, delay, prio), daemon=True).start()
-        names = ", ".join((self.find(u) or {}).get("name", u) for u in ids)
-        return "Launching %d account(s): %s (%s)." % (
-            len(ids), names, ("place %s" % place) if place else "as set on the Launch tab")
-
-    def launch_prio_flags(self, prio):
-        # priority class given to the client at creation: works even when Windows refuses changes afterwards
-        pc = self.settings.get("perf") or {}
-        flag = 0
-        if pc.get("eff_on"):
-            flag = PRIO_CLASS[PRIORITIES.get(pc.get("eff_prio", "Idle"), "Idle")]
-        if pc.get("thr_on") and pc.get("thr_idle"):
-            flag = PRIO_CLASS["Idle"]
-        if not flag and prio:
-            flag = PRIO_CLASS.get(PRIORITIES.get(prio, "Normal"), 0)
-        return flag if flag in (0x40, 0x4000, 0x8000) else 0
-
-    def launch_one(self, uid, params, desc, prio, name=None, manual=False, gen=None):
-        # Starts one account (used by the Launch tab and by the auto-relaunch watcher). Runs in a worker thread.
-        o = self.opts
-        name = name or (self.find(uid) or {}).get("name", uid)
+                return "The Launch tab has no Place ID, so add one to the command."
         try:
-            if manual:
-                self.relaunch_count.pop(uid, None)
-            if o.get("close_prev"):
-                old = self.procs.get(uid)
-                if old is not None and old.poll() is None:
-                    self.log("[%s] closing its previous window" % name)
-                    old.terminate()
-                    time.sleep(1.5)
-                    self.q.put(lambda u=uid: self.stop_uid(u, keep_wanted=True))
-                    time.sleep(0.5)
-            cap = int(o.get("max_windows") or 0)
-            if cap and len(list_roblox_pids()) >= cap:
-                self.log("[%s] NOT launched: the limit of %d window(s) is reached." % (name, cap))
-                return False
-            cookie = load_cookie(uid)
-            if o.get("refresh_cookie"):
+            delay = max(0.0, float(self.delay.text()))
+        except ValueError:
+            delay = 8.0
+        self.launching = True
+        self.stop_flag = threading.Event()
+        self.background(self.launch_worker, accs, fields, delay, self.stop_flag)
+        return "Launching %d account(s): %s." % (len(accs), ", ".join(a["name"] for a in accs))
+
+    # ----- CPU limit and efficiency mode -----
+    def throttle_loop(self):
+        active = False
+        while True:
+            perf = self.perf()
+            stopping = self.closing.wait(1 if perf["eff_on"] or perf["thr_on"] else 3)
+            try:
+                with self.thr_lock:
+                    if (perf["eff_on"] or perf["thr_on"]) and not stopping:
+                        self.throttle.apply(list_roblox_pids(), {
+                            "cpu": int(perf["thr_cpu"]) if perf["thr_on"] else 100,
+                            "eco": True, "idle": True, "mem": True, "prio": "Idle"})
+                        active = True
+                    elif active:    # switched off (or closing): give the clients back to Windows
+                        self.throttle.uncap()
+                        restore_clients(self.throttle, list_roblox_pids(),
+                                           self.settings.get("priority", "Normal"))
+                        active = False
+            except Exception as e:
+                self.log("CPU limit error: %s" % e)
+            if stopping:
+                return
+
+    def save_delay(self):
+        try:
+            self.save_value(None, "delay", max(0.0, float(self.delay.text())))
+        except ValueError:
+            pass
+
+    def save_relaunch(self, on):
+        self.settings = load_settings()
+        self.settings["opts"] = dict(self.settings.get("opts") or {}, relaunch=on)
+        save_settings(self.settings)
+
+    # ----- statuses, avatars, auto relaunch -----
+    def live_loop(self):
+        tried = set()
+        while not self.closing.is_set():
+            opts = self.options()
+            try:
+                self.load_live(tried, opts.get("show_status", True))
+            except Exception:
+                pass    # no connection: try again next time
+            self.closing.wait(max(5, opts.get("status_every", 30)))
+
+    def load_live(self, tried, show_status):
+        ids = [a["id"] for a in self.accounts]
+        missing = [i for i in ids if i not in tried]
+        if missing:
+            for uid, url in fetch_avatar_urls(missing).items():
+                data = requests.get(url, timeout=15).content
+
+                def set_icon(uid=uid, data=data):
+                    picture = QPixmap()
+                    if picture.loadFromData(data):
+                        self.icons[uid] = QIcon(picture)
+                        self.refresh()
+                self.bus.run.emit(set_icon)
+            tried.update(missing)
+        for uid, proc in list(self.procs.items()):
+            if proc.poll() is not None:
+                continue
+            try:
+                own = fetch_presence_full(load_cookie(uid), [uid])
+            except Exception:
+                continue
+            if own:
+                info, pid = own.get(uid) or {}, proc.pid
+                self.bus.run.emit(lambda u=uid, i=info, n=pid: self.set_ingame(u, n, i))
+        if show_status and ids:
+            found = {}
+            for uid in [u for u in ids if u not in self.invalid][:3]:
                 try:
-                    new = refresh_cookie(cookie)
-                    save_cookie(uid, new)
-                    cookie = new
-                    self.log("[%s] cookie refreshed" % name)
-                except Exception as e:
-                    self.log("[%s] cookie refresh failed (%s), using the saved one" % (name, e))
-            if gen is not None and self.launch_gen != gen:
-                return False
-            self.log("[%s] requesting login ticket..." % name)
-            known = list_roblox_pids()
-            method, proc = launch_account(cookie, params, o.get("launch_method", "exe"), self.launch_prio_flags(prio))
-            self.log("[%s] Roblox is starting (%s)" % (name, desc))
-            if proc is None:
-                end = time.time() + 45
-                while time.time() < end and proc is None:
-                    taken = {getattr(x, "pid", None) for x in list(self.procs.values())}
-                    new = list_roblox_pids() - known - taken
-                    if new:
-                        proc = PidProc(min(new))
-                    else:
-                        time.sleep(1)
-            if proc is not None and gen is not None and self.launch_gen != gen:
-                try:
-                    proc.terminate()
+                    found = fetch_presence(load_cookie(uid), ids)
                 except Exception:
-                    pass
-                self.log("[%s] launch cancelled" % name)
-                return False
-            if proc is not None:
-                self.log("[%s] started (PID %d)" % (name, proc.pid))
-                self.q.put(lambda u=uid, p=proc: self.register_proc(u, p, (params, desc, prio)))
-                if prio:
-                    set_priority([proc.pid], prio)
-                try:
-                    self.throttle_tick()        # efficiency / low-load mode from the first second
-                except Exception:
-                    pass
-            else:
-                self.log("[%s] started, but its window was not found (not tracked)" % name)
-            self.notgame[uid] = 0
-            self.q.put(lambda u=uid: self.mark_used(u))
-            return True
-        except Exception as e:
-            self.log("[%s] ERROR: %s" % (name, e))
-            time.sleep(2)
-            return False
+                    continue
+                if found:
+                    break
+
+            def apply():
+                if found and found != self.presence:
+                    self.presence = found
+                    self.refresh()
+            self.bus.run.emit(apply)
 
     def watch_loop(self):
-        last = 0.0
-        while not self.stopping:
-            time.sleep(1)
+        while not self.closing.wait(self.options().get("watch_every", 60)):
             try:
-                o = self.opts
-                now = time.time()
-                for uid, p in list(self.procs.items()):
-                    if p.poll() is None and now - self.started.get(uid, now) > 300:
-                        self.relaunch_count.pop(uid, None)   # it lived long enough: not a crash loop
-                if not o.get("relaunch") or self.launching or now - last < o.get("watch_every", 60):
-                    continue
-                last = now
-                for uid, (params, desc, prio) in list(self.wanted.items()):
-                    p = self.procs.get(uid)
-                    alive = p is not None and p.poll() is None
-                    reason = None
-                    if not alive:
-                        reason = "its window disappeared"
-                    elif o.get("relaunch_left") and self.notgame.get(uid, 0) >= 2 and now - self.started.get(uid, now) > 120:
-                        reason = "it left the game"
-                    if not reason:
-                        continue
-                    name = (self.find(uid) or {}).get("name", uid)
-                    n = self.relaunch_count.get(uid, 0)
-                    if o.get("crash_breaker") and n >= o.get("give_up", 3):
-                        self.log("[%s] crash breaker: %d relaunches in a row failed, giving up." % (name, n))
-                        self.wanted.pop(uid, None)
-                        continue
-                    self.relaunch_count[uid] = n + 1
-                    self.log("[%s] %s - relaunching (try %d)" % (name, reason, n + 1))
-                    self.launching = True
-                    try:
-                        if alive:
-                            p.terminate()
-                            time.sleep(1.5)
-                        self.q.put(lambda u=uid: self.stop_uid(u, keep_wanted=True))
-                        time.sleep(1)
-                        self.launch_one(uid, params, desc, prio, name)
-                    finally:
-                        self.launching = False
-                    time.sleep(5)
+                self.watch_once()
             except Exception as e:
-                self.log("Watcher error: %s" % e)
+                self.log("Auto relaunch error: %s" % e)
 
-    def startup_check(self):
-        bad, total = [], 0
-        for a in list(self.accounts):
-            if self.stopping:
-                return
-            uid = a["id"]
-            total += 1
+    def watch_once(self):
+        opts = self.options()
+        if not opts.get("relaunch") or self.launching:
+            return
+        stop = self.stop_flag
+        for uid, (a, params, desc) in list(self.wanted.items()):
+            if stop.is_set() or uid not in self.wanted:
+                continue
+            proc = self.procs.get(uid)
+            alive = proc is not None and proc.poll() is None
+            if alive and opts.get("relaunch_left"):
+                found = fetch_presence(load_cookie(uid), [uid])
+                if found:
+                    self.away[uid] = 0 if found.get(uid) == 2 else self.away.get(uid, 0) + 1
+            age = time.time() - self.launched.get(uid, 0)
+            # a loading client gets 120 s; the crash breaker resets only after 5 minutes alive
+            if alive and (self.away.get(uid, 0) < 2 or age < 120):
+                if age > 300:
+                    self.tries.pop(uid, None)
+                continue
+            count = self.tries.get(uid, 0)
+            if opts.get("crash_breaker") and count >= opts.get("give_up", 3):
+                self.wanted.pop(uid, None)
+                self.log("[%s] %d relaunches in a row failed, giving up." % (a["name"], count))
+                self.notify("ev_relaunch", "Gave up relaunching %s after %d attempts" % (a["name"], count))
+                continue
+            self.tries[uid], self.away[uid] = count + 1, 0
+            self.log("[%s] relaunching (attempt %d)" % (a["name"], count + 1))
+            self.notify("ev_relaunch", "Relaunch: %s (attempt %d)" % (a["name"], count + 1))
+            self.launching = True
             try:
-                get_user_full(load_cookie(uid))
-                self.q.put(lambda u=uid: (self.invalid.discard(u), self.update_row(u)))
-            except RuntimeError as e:
-                if re.match(r"HTTP 40[13]", str(e)):
-                    bad.append(a["name"])
-                    self.q.put(lambda u=uid: (self.invalid.add(u), self.update_row(u)))
-            except requests.RequestException:
-                pass  # no internet right now: say nothing
-            except Exception:
-                bad.append(a["name"])
-                self.q.put(lambda u=uid: (self.invalid.add(u), self.update_row(u)))
-        if bad:
-            self.log("Roblox signed out %d of %d saved login(s) since last time: %s" % (len(bad), total, ", ".join(bad)))
-        elif total:
-            self.log("All %d saved login(s) are still valid." % total)
+                if alive:
+                    proc.terminate()
+                    time.sleep(2)
+                self.launch_one(a, params, desc, stop)
+            finally:
+                self.launching = False
+            stop.wait(5)
 
-    def register_proc(self, uid, proc, wanted=None):
-        self.procs[uid] = proc
-        self.started[uid] = time.time()
-        if wanted:
-            self.wanted[uid] = wanted
-        self.update_row(uid)
+    def tick(self):
+        self.sess_beat()
+        self.update_home()
+        if not self.multi.active and not self.launching and not list_roblox_pids():
+            if self.multi.start():
+                self.log("Multi-instance enabled.")
 
-    def mark_used(self, uid):
-        a = self.find(uid)
-        if a:
-            a["last_used"] = time.time()
-            save_accounts(self.accounts)
-            self.update_row(uid)
-
-    def stop_uid(self, uid, keep_wanted=False):
-        if not keep_wanted:
-            self.wanted.pop(uid, None)
-        p = self.procs.pop(uid, None)
-        self.started.pop(uid, None)
-        a = self.find(uid)
-        if p is not None and p.poll() is None:
+    def start_launch(self, accs, preset=None, auto=False):
+        if self.launching:
+            return self.log("A launch is already running.")
+        if not accs:
+            return self.log("Select accounts first.")
+        close_first = bool(preset) and self.preset_options()["close_first"]
+        if not auto and not close_first and not self.multi.active and QMessageBox.question(
+                self, "Multi-instance is not active",
+                "New clients will close the old ones. Launch anyway?") != QMessageBox.Yes:
+            return
+        try:
+            delay = max(0.0, float(self.delay.text()))
+        except ValueError:
+            delay = 8.0
+        key = self.mode_key()
+        fields = (key, str(self.values["game"]), self.job.text(), str(self.values["private"]),
+                  str(self.values["player"]))
+        if preset:
+            fields = tuple(str(preset.get(k, "")) for k in ("mode", "place", "job", "private", "player"))
             try:
-                p.terminate()
+                delay = max(0.0, float(preset.get("delay", delay)))
+            except ValueError:
+                pass
+        self.settings = load_settings()
+        if not preset:
+            self.settings["launch"] = dict(zip(("mode", "place", "job", "private", "player"), fields))
+            self.settings["delay"] = delay
+            if key in ("game", "server"):
+                try:
+                    place = parse_place(fields[1])
+                    old = [x for x in self.settings.get("recent_places") or [] if str(x) != place]
+                    self.settings["recent_places"] = ([place] + old)[:10]
+                except RuntimeError:
+                    pass
+            save_settings(self.settings)
+        self.launching = True
+        self.stop_flag = threading.Event()
+        if close_first:
+            kill_roblox()
+            self.procs.clear()
+            self.wanted.clear()
+        self.background(self.launch_worker, accs, fields, delay, self.stop_flag, preset)
+
+    def launch_worker(self, accs, fields, delay, stop, preset=None):
+        try:
+            try:
+                apply_roblox_settings(self.settings.get("perf"))
             except Exception:
                 pass
-            self.log("[%s] stopped" % (a["name"] if a else uid))
-        self.update_row(uid)
+            runs = (preset or {}).get("runs") or {}
+            opts = self.preset_options()
+            if preset and opts["close_first"]:
+                if stop.wait(2):
+                    return
+                self.bus.run.emit(lambda: (self.multi.stop(), self.multi.start()))
+                stop.wait(1.5)
+            # a saved server id is only used with "Rejoin the exact same servers"
+            exact = not preset or opts["rejoin_exact"]
+            if not exact and fields[0] == "server":
+                fields = ("game",) + fields[1:]
+            common = None
+            for n, a in enumerate(accs):
+                if stop.is_set():
+                    break
+                try:
+                    run = runs.get(str(a["id"])) or runs.get(a["id"])    # keys become text in the file
+                    if run:
+                        params, desc = run["params"], run["desc"]
+                    else:
+                        if common is None:
+                            common = resolve_launch(*fields)
+                            game = game_name(common[2]) if common[2] else None
+                            if game:
+                                self.log("Game selected: %s (%s)." % (game, common[2]))
+                        params, desc = common[0], common[1]
+                    if not exact and params.get("request") == "RequestGameJob":
+                        params = {"request": "RequestGame", "placeId": params["placeId"]}
+                        desc = "place %s" % params["placeId"]
+                    self.tries.pop(a["id"], None)
+                    self.launch_one(a, params, desc, stop)
+                except Exception as e:
+                    self.log("[%s] error: %s" % (a["name"], e))
+                    self.notify("ev_error", "Launch failed %s: %s" % (a["name"], e))
+                if n < len(accs) - 1 and stop.wait(delay):
+                    break
+            if preset and preset.get("layout") and opts["arrange_after"] and not stop.wait(8):
+                self.arrange_worker(dict(LAYOUT_DEFAULTS, **preset["layout"]))
+        finally:
+            self.launching = False
+            self.log("Launch cancelled." if stop.is_set() else "Launch finished.")
 
-    def stop_selected(self):
-        if not self.sel:
-            self.log("Select accounts on the left first.")
+    def launch_one(self, a, params, desc, stop):
+        opts = self.options()
+        uid, name = a["id"], a["name"]
+        old = self.procs.get(uid)
+        if opts.get("close_prev") and old is not None and old.poll() is None:
+            old.terminate()
+            time.sleep(2)
+        cap = int(opts.get("max_windows") or 0)
+        if cap and len(list_roblox_pids()) >= cap:
+            return self.log("[%s] not launched: window limit %d" % (name, cap))
+        cookie = load_cookie(uid)
+        if opts.get("refresh_cookie"):
+            try:
+                cookie = refresh_cookie(cookie)
+                save_cookie(uid, cookie)
+            except Exception as e:
+                self.log("[%s] cookie not refreshed: %s" % (name, e))
+        if stop.is_set():
             return
-        for uid in list(self.sel):
-            self.stop_uid(uid)
+        self.log("[%s] launching..." % name)
+        known = list_roblox_pids()
+        prio = self.settings.get("priority", "Normal") if self.settings.get("auto_priority") else None
+        _method, proc = launch_account(cookie, params, opts.get("launch_method", "exe"),
+                                          launch_prio_flags(self, prio))
+        end = time.time() + 45
+        while proc is None and time.time() < end and not stop.is_set():
+            new = list_roblox_pids() - known - {p.pid for p in list(self.procs.values())}
+            proc = PidProc(min(new)) if new else None
+            stop.wait(1)
+        if proc is not None and stop.is_set():
+            proc.terminate()
+            return
+
+        def apply():
+            if proc is not None and not stop.is_set():
+                self.procs[uid] = proc
+                self.launched[uid] = time.time()
+                self.wanted[uid] = (a, params, desc)
+            a["last_used"] = time.time()
+            save_accounts(self.accounts)
+        self.bus.run.emit(apply)
+        self.log("[%s] Roblox is starting (%s)" % (name, desc))
+        self.notify("ev_launch", "Launched: %s (%s)" % (name, desc))
+        if proc is not None and self.settings.get("auto_priority"):
+            set_priority([proc.pid], self.settings.get("priority", "Normal"))
 
     def stop_all(self):
-        self.launch_gen += 1          # cancels every launch sequence that is still starting accounts
+        self.stop_flag.set()
         kill_roblox()
-        self.wanted.clear()
         self.procs.clear()
-        self.started.clear()
-        self.log("All Roblox clients stopped.")
-        for uid in list(self.rows):
-            self.update_row(uid)
+        self.wanted.clear()
+        self.log("All Roblox clients closed.")
+        self.notify("ev_stop", "All Roblox clients closed.")
+
+    # ----- window layout -----
+    def build_layout_tab(self, tabs):
+        page = QWidget()
+        col = QVBoxLayout(page)
+        scroll = QScrollArea(widgetResizable=True, frameShape=QFrame.NoFrame)
+        scroll.setWidget(page)
+        tabs.addTab(scroll, "Layout")
+        cfg = self.lay_cfg = dict(LAYOUT_DEFAULTS, **(self.settings.get("layout") or {}))
+        self.lay_orig, self.lay_order, self.lay_excluded, self.lay_big = {}, [], set(), {}
+        self.lay_lock, self.hotkeys = threading.RLock(), []
+
+        col.setSpacing(6)
+        accent = accent_color()
+
+        def text(value, name="dim"):
+            label = QLabel(value, objectName=name, wordWrap=True)
+            col.addWidget(label)
+            return label
+
+        def heading(value):
+            line = QHBoxLayout()
+            line.setContentsMargins(0, 14, 0, 4)
+            mark, rule = QFrame(), QFrame()
+            mark.setFixedSize(6, 6)
+            mark.setStyleSheet("background: %s;" % accent)
+            rule.setFixedHeight(1)
+            rule.setStyleSheet("background: #262c39;")
+            line.addWidget(mark)
+            line.addSpacing(6)
+            line.addWidget(QLabel("<b>%s</b>" % value))
+            line.addSpacing(10)
+            line.addWidget(rule, 1)
+            col.addLayout(line)
+
+        def info(tip):
+            icon = QLabel("i")
+            icon.setFixedSize(16, 16)
+            icon.setAlignment(Qt.AlignCenter)
+            icon.setStyleSheet("QLabel { border: 1px solid #8a91a6; border-radius: 8px; color: #8a91a6; }")
+            icon.setToolTip("<qt>%s</qt>" % tip)
+            return icon
+
+        def line(*widgets):    # controls keep their own width, the free space stays on the right
+            row = QHBoxLayout()
+            for w in widgets:
+                row.addWidget(w)
+            row.addStretch(1)
+            col.addLayout(row)
+
+        def spin(key, low, high):
+            w = self.spins[key] = QSpinBox(minimum=low, maximum=high, value=int(cfg[key]))
+            w.setButtonSymbols(QAbstractSpinBox.NoButtons)
+            w.setFocusPolicy(Qt.StrongFocus)
+            w.setFixedWidth(70)
+            return w
+
+        def check(key, title, tip, note):
+            box = self.checks[key] = QCheckBox(title)
+            box.setChecked(bool(cfg[key]))
+            line(box, info(tip))
+            text(note).setContentsMargins(22, 0, 0, 2)
+
+        title = QLabel("Windows & Layout", objectName="title")
+        col.addWidget(title)
+        under = QFrame()
+        under.setFixedSize(36, 3)
+        under.setStyleSheet("background: %s;" % accent)
+        col.addWidget(under)
+        text("Spread your Roblox windows over the screen.")
+
+        heading("Preview")
+        self.preview = LayoutPreview(self)
+        col.addWidget(self.preview)
+        self.lay_caption = text("")
+        text("Drag a cell onto another one to swap those two accounts.")
+        measure = QPushButton("Re-measure")
+        measure.clicked.connect(lambda _=False: self.background(self.measure_min))
+        row = QHBoxLayout()
+        row.addWidget(QLabel("Windows can be resized freely: Roblox\u2019s minimum size is bypassed.",
+                             objectName="dim", wordWrap=True), 1)
+        row.addWidget(measure)
+        row.addWidget(info("Re-measure shows the minimum size Roblox enforces on a normal resize."))
+        col.addLayout(row)
+
+        self.spins, self.checks = {}, {}
+        heading("Screen")
+        self.monitor = QComboBox()
+        for n, m in enumerate(list_monitors()):
+            self.monitor.addItem("Monitor %d - %d \u00d7 %d" % (n + 1, m["w"], m["h"]))
+        self.monitor.setCurrentIndex(min(cfg["monitor"], self.monitor.count() - 1))
+        self.monitor.setFixedWidth(290)
+        self.monitor.setFocusPolicy(Qt.StrongFocus)
+        line(QLabel("Monitor"), self.monitor, info("The screen the windows are spread over."))
+        check("full_monitor", "Cover the taskbar (use the whole monitor)",
+              "Off: windows never go under the taskbar. On: the whole monitor is used.",
+              "Off by default - the taskbar stays visible.")
+
+        heading("Grid")
+        check("live_apply", "Apply changes immediately", "Every change below re-arranges the windows.",
+              "Windows follow the settings as you change them.")
+        line(QLabel("Columns"), spin("cols", 0, 60), info("How many windows per row. 0 = automatic."))
+        text("0 = automatic.")
+        line(QLabel("Gap between windows (px)"), spin("gap", 0, 200), info("Space between windows."))
+        line(QLabel("Margin around the grid (px)"), spin("margin", 0, 1000),
+             info("Space between the grid and the screen edge."))
+        col.addSpacing(8)
+        col.addWidget(QLabel("Window size"))
+        fit = QRadioButton("Fit to the grid (windows fill the screen)")
+        self.custom = QRadioButton("Custom size")
+        (self.custom if cfg["size_mode"] == "custom" else fit).setChecked(True)
+        line(fit)
+        line(self.custom, spin("w", 100, 7680), QLabel("\u00d7"), spin("h", 100, 4320), QLabel("px"),
+             info("Every window gets exactly this size. If they do not fit, they overlap evenly."))
+        text("Tip: with a custom size and columns = 0 the app fits as many windows per row as possible. "
+             "Width and height unlock only with \u2018Custom size\u2019.")
+        check("stretch_last", "Stretch the last row to the full width",
+              "Only in \u2018Fit to the grid\u2019.", "Avoids an empty gap at the end.")
+        check("borderless", "Remove window borders", "\u2018Restore borders\u2019 brings them back.",
+              "Cleaner grid, no title bars.")
+        check("bypass_min", "Bypass Roblox\u2019s minimum window size",
+              "Lets windows be smaller than Roblox normally allows.", "Needed for very small windows.")
+
+        heading("Automation")
+        check("auto_capture", "Auto-capture new Roblox windows",
+              "Arranges the grid again when windows open or close.",
+              "Re-arranges when a window opens or closes (OFF by default).")
+        line(QLabel("Wait (milliseconds)"), spin("wait_ms", 0, 30000),
+             info("How long to wait after a window appears before arranging."))
+        text("Short wait so the new window can finish opening.")
+        check("keep_layout", "Keep windows at their layout size",
+              "Puts back windows whose size changed. F11 and minimized windows are left alone.",
+              "Fixes windows that grow back to big after a rejoin (ON by default).")
+        check("hide_covered", "Minimize Roblox windows covered by other windows",
+              "Minimized windows keep running.",
+              "Hidden windows are minimized, windows you open stay open (OFF by default).")
+        check("hotkeys", "Enable hotkeys (F11 window size, F12 blocked)",
+              "The keys work only while a Roblox window is in front.",
+              "F11 full screen / smaller / layout, F12 blocked in Roblox, Ctrl+Alt+F9 arrange.")
+
+        heading("Your Roblox windows")
+        self.win_summary = text("Looking for windows...")
+        self.win_list = QListWidget()
+        self.win_list.setStyleSheet("QListWidget { background: #171b24; border: 1px solid #262c39; "
+                                    "border-radius: 14px; padding: 8px; }")
+        self.win_list.setMinimumHeight(290)
+        self.win_list.itemDoubleClicked.connect(lambda item: self.toggle_window(item.data(Qt.UserRole)))
+        col.addWidget(self.win_list)
+        text("Double-click a row to take that window out of the grid (or put it back).")
+        buttons = []
+        for label, slot in (("Arrange now", self.arrange), ("Refresh list", self.refresh_windows),
+                            ("Restore borders", self.restore_frames)):
+            b = QPushButton(label, objectName="accent" if label == "Arrange now" else "")
+            b.clicked.connect(lambda _=False, f=slot: f())
+            buttons.append(b)
+        line(*buttons, info("Arrange now puts every window in the grid. Refresh list looks for windows again. "
+                            "Restore borders gives back the title bar."))
+
+        self.live_timer = QTimer(self, interval=500, singleShot=True)
+        self.live_timer.timeout.connect(self.arrange)
+        self.monitor.currentIndexChanged.connect(lambda _: self.layout_changed())
+        for spin in self.spins.values():
+            spin.valueChanged.connect(lambda _: self.layout_changed())
+        for box in [self.custom] + list(self.checks.values()):
+            box.toggled.connect(lambda _: self.layout_changed())
+        self.checks["hotkeys"].toggled.connect(lambda _: self.apply_hotkeys())
+        tabs.currentChanged.connect(lambda _: self.preview.isVisible() and self.refresh_windows())
+        self.layout_changed(save=False)
+        self.apply_hotkeys()
+        self.keeper = LayoutKeeper(self)
+        for loop in (self.keeper.lay_loop, self.keeper.lay_guard_loop, self.keeper.lay_hide_loop):
+            threading.Thread(target=loop, daemon=True).start()
+
+    def measure_min(self):
+        wins = [h for h in find_window_map(list_roblox_pids()).values()
+                if not ctypes.windll.user32.IsIconic(wintypes.HWND(h))]
+        if not wins:
+            return self.log("No visible Roblox window to measure.")
+        hwnd, user32 = wintypes.HWND(wins[0]), ctypes.windll.user32
+        left, top, w, h = self.window_rect(wins[0])
+        flags = SWP_NOZORDER | SWP_NOACTIVATE
+        user32.SetWindowPos(hwnd, None, left, top, 50, 50, flags)    # Roblox clamps this to its minimum
+        _l, _t, min_w, min_h = self.window_rect(wins[0])
+        user32.SetWindowPos(hwnd, None, left, top, w, h, flags)
+        self.log("Roblox minimum window size: %d x %d." % (min_w, min_h))
+
+    def layout_config(self):
+        cfg = dict(LAYOUT_DEFAULTS, **(load_settings().get("layout") or {}))
+        cfg.update({k: w.value() for k, w in self.spins.items()})
+        cfg.update({k: w.isChecked() for k, w in self.checks.items()})
+        cfg.update(monitor=max(0, self.monitor.currentIndex()),
+                   size_mode="custom" if self.custom.isChecked() else "fit")
+        return cfg
+
+    def layout_changed(self, save=True):
+        self.lay_cfg = self.layout_config()
+        custom = self.custom.isChecked()
+        self.spins["w"].setEnabled(custom)
+        self.spins["h"].setEnabled(custom)
+        self.checks["stretch_last"].setEnabled(not custom)
+        self.preview.sync()
+        self.lay_caption.setText("%d window(s) in the grid  -  %s" % (len(self.preview.acts), self.monitor.currentText()))
+        if save:
+            self.save_value(None, "layout", self.lay_cfg)
+            if self.lay_cfg["live_apply"]:
+                self.live_timer.start()
+
+    def pid_uid(self, pid):
+        return next((u for u, proc in list(self.procs.items()) if proc.pid == pid), None)
+
+    def pid_name(self, pid):
+        uid = self.pid_uid(pid)
+        return next((a["name"] for a in self.accounts if a["id"] == uid), "PID %d" % pid)
+
+    def windows(self):
+        # [(pid, hwnd)] in the order of the grid cells, without the excluded ones
+        with self.lay_lock:
+            pids = list_roblox_pids()
+            found = find_window_map(pids)
+            self.lay_orphans = len(set(pids) - set(found))
+            # saved order first (same "layout_order" keys as the old program), then the account list order
+            saved = {k: n for n, k in enumerate(self.settings.get("layout_order") or [])}
+            listed = {a["id"]: n for n, a in enumerate(self.accounts)}
+            uids = {proc.pid: uid for uid, proc in list(self.procs.items())}
+
+            def rank(pid):
+                return saved.get(self.layout_key(pid), 10 ** 6 + listed.get(uids.get(pid), 10 ** 6)), pid
+            self.lay_order = sorted(found, key=rank)
+            return [(p, found[p]) for p in self.lay_order if p not in self.lay_excluded]
+
+    def layout_key(self, pid):
+        uid = next((u for u, proc in list(self.procs.items()) if proc.pid == pid), None)
+        return str(uid) if uid is not None else "pid:%d" % pid
+
+    def refresh_windows(self):
+        def work():
+            self.windows()
+            self.bus.run.emit(self.show_window_list)
+        self.background(work)
+
+    def show_window_list(self):
+        self.win_list.clear()
+        for pid in self.lay_order:
+            item = QListWidgetItem("%s   (PID %d)%s" % (
+                self.pid_name(pid), pid, "   - not in the grid" if pid in self.lay_excluded else ""))
+            item.setData(Qt.UserRole, pid)
+            self.win_list.addItem(item)
+        self.win_summary.setText("%d window(s) found, %d process(es) without a window." % (
+            len(self.lay_order), getattr(self, "lay_orphans", 0)))
+        self.preview.sync()
+
+    def toggle_window(self, pid):
+        self.lay_excluded ^= {pid}
+        self.show_window_list()
+        if self.lay_cfg["live_apply"]:
+            self.arrange()
+
+    def reorder_cells(self, pids):
+        # pids: the grid windows in their new order; windows outside the grid keep their places
+        new = iter(pids)
+        self.lay_order = [next(new) if pid not in self.lay_excluded else pid for pid in self.lay_order]
+        self.commit_order()
+
+    def commit_order(self):
+        keys = [self.layout_key(pid) for pid in self.lay_order]
+        others = [k for k in self.settings.get("layout_order") or [] if k not in keys and not k.startswith("pid:")]
+        self.save_value(None, "layout_order", keys + others)
+        self.show_window_list()
+        self.arrange()
+
+    def arrange(self):
+        self.lay_cfg = self.layout_config()
+        self.save_value(None, "layout", self.lay_cfg)
+        self.background(self.arrange_worker, self.lay_cfg)
+
+    def arrange_worker(self, cfg):
+        count, (bad, errs) = self.keeper.lay_arrange_work()
+        self.bus.run.emit(self.show_window_list)
+        if not count:
+            return self.log("No Roblox windows to arrange.")
+        self.log("Windows arranged: %d%s" % (count, ", refused the size: %d" % len(bad) if bad else ""))
+        if 5 in errs:
+            self.log("Windows refused to move the windows (access denied). Start this app as administrator.")
+        elif errs:
+            self.log("Windows reported error code(s) %s while moving windows." % sorted(errs))
+
+    def restore_frames(self):
+        with self.lay_lock:
+            cfg = dict(self.layout_config(), borderless=False)
+            for _pid, hwnd in self.windows():
+                left, top, w, h = self.window_rect(hwnd)
+                place_window(hwnd, (left, top, w, h), cfg, self.lay_orig)
+
+    @staticmethod
+    def window_rect(hwnd):
+        r = wintypes.RECT()
+        ctypes.windll.user32.GetWindowRect(wintypes.HWND(hwnd), ctypes.byref(r))
+        return r.left, r.top, r.right - r.left, r.bottom - r.top
+
+    def apply_hotkeys(self):
+        for thread in self.hotkeys:
+            thread.stop()
+        self.hotkeys = []
+        if not self.lay_cfg["hotkeys"]:
+            return
+        self.hotkeys = [
+            HotkeyThread({1: (0x0003, 0x78, lambda: self.bus.run.emit(self.arrange), "Ctrl+Alt+F9")}, self.log),
+            RobloxKeyHook(self.f11, self.log)]
+        for thread in self.hotkeys:
+            thread.start()
+
+    def f11(self, hwnd):
+        # full screen -> 80% of the screen -> back to the layout cell
+        cfg = self.lay_cfg
+        with self.lay_lock:
+            monitors = list_monitors()
+            mon = monitors[min(cfg["monitor"], len(monitors) - 1)]
+            state = self.lay_big.get(hwnd)
+            if state is None:
+                self.lay_big[hwnd] = {"stage": 1, "rect": self.window_rect(hwnd)}
+                left, top, right, bottom = mon["rect"]
+                place_window(hwnd, (left, top, right - left, bottom - top), dict(cfg, borderless=True),
+                                self.lay_orig)
+            elif state["stage"] == 1:
+                state["stage"] = 2
+                left, top, right, bottom = mon["work"]
+                w, h = int((right - left) * 0.8), int((bottom - top) * 0.8)
+                rect = (left + (right - left - w) // 2, top + (bottom - top - h) // 2, w, h)
+                place_window(hwnd, rect, dict(cfg, borderless=False), self.lay_orig)
+            else:
+                del self.lay_big[hwnd]
+                place_window(hwnd, state["rect"], cfg, self.lay_orig)
+
+    # ----- monitor -----
+    def build_monitor_tab(self, tabs):
+        page = QWidget()
+        col = QVBoxLayout(page)
+        scroll = QScrollArea(widgetResizable=True, frameShape=QFrame.NoFrame)
+        scroll.setWidget(page)
+        tabs.addTab(scroll, "Monitor")
+        col.addWidget(QLabel("Every Roblox window, live - CPU and memory over time, preview and quick controls.",
+                             wordWrap=True))
+        row = QHBoxLayout()
+        row.addWidget(QLabel("Cards per row"))
+        self.per_row = QSpinBox(minimum=1, maximum=8, value=int(self.settings.get("mon_cols", 3)))
+        self.per_row.valueChanged.connect(self.change_per_row)
+        row.addWidget(self.per_row)
+        row.addStretch(1)
+        col.addLayout(row)
+        self.no_windows = QLabel("No Roblox windows running. Start some accounts from the Launch tab.", wordWrap=True)
+        col.addWidget(self.no_windows)
+        self.cards_grid = QGridLayout()
+        col.addLayout(self.cards_grid)
+        col.addStretch(1)
+        self.cards, self.history, self.started_at, self.grid_key, self.capturing = {}, {}, {}, None, False
+        self.monitor_page = scroll
+        self.stats_timer = QTimer(self, interval=2000)
+        self.stats_timer.timeout.connect(self.update_monitor)
+        self.stats_timer.start()
+        tabs.currentChanged.connect(lambda _: self.update_cards())
+        self.update_monitor()
+
+    def change_per_row(self, value):
+        self.save_value(None, "mon_cols", value)
+        self.update_cards()
+
+    def update_cards(self):
+        pids = sorted(self.last_stats, key=lambda x: (self.started_at.get(x, 0), x))
+        key = (self.per_row.value(), tuple(pids))
+        if key != self.grid_key:
+            self.grid_key = key
+            for pid in list(self.cards):
+                self.cards_grid.removeWidget(self.cards[pid])
+                if pid not in pids:
+                    self.cards.pop(pid).deleteLater()
+            for c in range(8):
+                self.cards_grid.setColumnStretch(c, 1 if c < key[0] else 0)
+            for i, pid in enumerate(pids):
+                if pid not in self.cards:
+                    self.cards[pid] = MonCard(self, pid)
+                self.cards_grid.addWidget(self.cards[pid], i // key[0], i % key[0])
+            self.no_windows.setVisible(not pids)
+        for pid in pids:
+            card, (cpu, mem) = self.cards[pid], self.last_stats[pid]
+            uid = next((u for u, proc in self.procs.items() if proc.pid == pid), None)
+            name = next((a["name"] for a in self.accounts if a["id"] == uid), "Roblox  PID %d" % pid)
+            card.title.setText("<b>%s</b>" % name)
+            up = int(time.time() - self.started_at.get(pid, time.time()))
+            state = "Roblox (not started here)" if uid is None else "Not in a game"
+            if uid in self.sess_open and self.sess_pid.get(uid) == pid:
+                state = "In game %s" % fmt_dur(time.time() - self.sess_open[uid]["s"])
+            card.sub.setText("%s   open %s" % (state, fmt_dur(up)))
+            card.cpu.setText("CPU  -" if cpu is None else "CPU  %.1f%%" % cpu)
+            card.ram.setText("RAM  %.2f GB" % (mem / 1024.0))
+            card.cpu_line.values, card.ram_line.values = self.history[pid]
+            card.cpu_line.update()
+            card.ram_line.update()
+        if pids and self.monitor_page.isVisible() and not self.capturing:
+            self.capturing = True
+            self.background(self.capture_worker, set(pids))
+
+    def capture_worker(self, pids):
+        frames = {}
+        try:
+            for pid, hwnd in find_window_map(pids).items():
+                shot = capture_window(hwnd)
+                if shot is not None:
+                    frames[pid] = (shot.tobytes("raw", "RGB"), shot.width, shot.height)
+        finally:
+            def show():
+                self.capturing = False
+                for pid, (data, w, h) in frames.items():
+                    card = self.cards.get(pid)
+                    if card:
+                        picture = QPixmap.fromImage(QImage(data, w, h, w * 3, QImage.Format_RGB888).copy())
+                        limit = QSize(max(40, card.preview.width()), MON_PREV_H)
+                        if w > limit.width() or h > limit.height():
+                            picture = picture.scaled(limit, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+                        card.preview.setPixmap(picture)
+            self.bus.run.emit(show)
+
+    def update_monitor(self):
+        on = self.multi.active
+        self.badge.setText("Multi-instance: ACTIVE" if on else "Multi-instance: NOT ACTIVE")
+        self.badge.setStyleSheet("background: %s; color: #ffffff; font-weight: bold; border-radius: 12px; "
+                                 "padding: 6px 14px;" % ("#1f9d57" if on else "#d93d42"))
+        alive = {uid for uid, p in self.procs.items() if p.poll() is None}
+        if alive != getattr(self, "shown_alive", set()):
+            self.shown_alive = alive
+            self.refresh()
+        stats = sorted(collect_stats().items())
+        cpus = [cpu for _pid, (cpu, _mem) in stats if cpu is not None]
+        running = sum(p.poll() is None for p in self.procs.values())
+        mems = [mem for _pid, (_cpu, mem) in stats]
+        extra = {"run": "%d window(s)" % len(stats),
+                 "cpu": "avg %.1f%%" % (sum(cpus) / len(cpus)) if cpus else "",
+                 "mem": "avg %d MB" % (sum(mems) / len(mems)) if mems else ""}
+        for key, value in (("run", "%d / %d" % (running, len(self.accounts))),
+                           ("cpu", "%.1f%%" % sum(cpus) if cpus else "-"),
+                           ("mem", "%d MB" % sum(mem for _pid, (_cpu, mem) in stats))):
+            label = self.stats[key]
+            label.setText("<span style='color:#8a91a6'>%s</span><br><b style='font-size:13pt'>%s</b>&nbsp;&nbsp;<span style='color:#8a91a6;font-size:8pt'>%s</span>"
+                          % (label.title, value, extra[key]))
+        self.last_stats = dict(stats)
+        for pid, (cpu, mem) in stats:
+            if pid not in self.history:
+                self.history[pid] = ([], [])
+                try:
+                    self.started_at[pid] = psutil.Process(pid).create_time()
+                except Exception:
+                    self.started_at[pid] = time.time()
+            for series, value in zip(self.history[pid], (cpu or 0.0, mem)):
+                series.append(value)
+                del series[:-MON_HIST]
+        for pid in list(self.history):
+            if pid not in self.last_stats:
+                del self.history[pid]
+                self.started_at.pop(pid, None)
+        if hasattr(self, "sess_open"):
+            self.update_cards()
+
+    def window_of(self, pid):
+        hwnd = find_window_map({pid}).get(pid)
+        if not hwnd:
+            self.log("[PID %d] window not found yet." % pid)
+        return hwnd
+
+    def focus_client(self, pid):
+        hwnd = self.window_of(pid)
+        if hwnd:
+            focus_window(hwnd)
+
+    def minimize_client(self, pid):
+        hwnd = self.window_of(pid)
+        if hwnd:
+            ctypes.windll.user32.ShowWindow(wintypes.HWND(hwnd), 6)
+
+    def resize_client(self, pid):
+        cfg = self.layout_config()
+
+        def work():
+            wins = self.windows()
+            monitors = list_monitors()
+            mon = monitors[min(cfg["monitor"], len(monitors) - 1)]
+            area = mon["rect"] if cfg["full_monitor"] else mon["work"]
+            for (other, hwnd), rect in zip(wins, compute_layout(len(wins), area, cfg)):
+                if other == pid:
+                    place_window(hwnd, rect, cfg, self.lay_orig)
+        self.background(work)
+
+    def close_client(self, pid):
+        for uid, proc in list(self.procs.items()):
+            if proc.pid == pid:
+                self.wanted.pop(uid, None)    # closed by hand: do not bring it back
+        PidProc(pid).terminate()
+        self.log("[PID %d] Roblox closed" % pid)
+
+    def closeEvent(self, event):
+        if self.options().get("qt_tray") and not self.quitting and self.tray.isSystemTrayAvailable():
+            self.hide()
+            return event.ignore()
+        for uid in list(self.sess_open):
+            self.sess_close(uid)
+        save_sessions(self.stats_db)
+        self.tray.hide()
+        self.stop_flag.set()
+        self.closing.set()
+        for thread in self.hotkeys:
+            thread.stop()
+        self.multi.stop()
+        if self.mem.helper:
+            try:
+                self.mem.helper_request({"cmd": "quit"}, 2)
+            except Exception:
+                pass
+        if self.macro:
+            self.macro.shutdown()
+        if self.options()["keep_multi"] and list_roblox_pids():
+            spawn_multi_holder()    # keeps the running clients alive after the window is closed
+        event.accept()
+
+    def log(self, text):
+        low = text.lower()
+        bad = any(word in low for word in ("error", "failed", "could not", "refused"))
+        stamp = time.strftime("%H:%M:%S")
+
+        def show():    # numbered on the window thread, so the numbers always match the order of the lines
+            self.lines = getattr(self, "lines", 0) + 1
+            self.logbox.appendHtml(
+                "<span style='color:#444a5a'>%04d</span>&nbsp; <span style='color:#8a91a6'>%s</span>&nbsp; "
+                "<span style='color:%s'>%s</span>" % (self.lines, stamp, "#f07a82" if bad else "#e9ecf3",
+                                                      html.escape(text).replace("\n", "<br>")))
+        self.bus.run.emit(show)
+
+    def background(self, fn, *args):
+        def work():
+            try:
+                fn(*args)
+            except Exception as e:
+                self.log("Error: %s" % e)
+        threading.Thread(target=work, daemon=True).start()
+
+    def selected(self):
+        ids = {i.data(Qt.UserRole) for i in self.list.selectedItems()}
+        return [a for a in self.accounts if a["id"] in ids]
+
+    def refresh(self):
+        if self.list.state() == QAbstractItemView.DraggingState:
+            return
+        keep = {a["id"] for a in self.selected()}
+        groups = sorted({a.get("group", "") for a in self.accounts if a.get("group")})
+        current = self.group.currentText()
+        self.group.blockSignals(True)
+        self.group.clear()
+        self.group.addItems(["All groups"] + groups)
+        self.group.setCurrentText(current if current in groups else "All groups")
+        self.group.blockSignals(False)
+
+        text = self.search.text().strip().lower()
+        scroll = self.list.verticalScrollBar().value()
+        self.list.clear()
+        for a in self.accounts:
+            hay = " ".join((a["name"], a.get("display", ""), a.get("note", ""))).lower()
+            if text not in hay or (self.group.currentIndex() and a.get("group", "") != self.group.currentText()):
+                continue
+            state = self.presence.get(a["id"])
+            proc = self.procs.get(a["id"])
+            status = "" if state is None else ("Offline", "Online", "In game", "In studio")[min(state, 3)]
+            if proc is not None and proc.poll() is None and status != "In game":
+                status = "Running"
+            if a["id"] in self.invalid:
+                status = "Invalid cookie"
+            item = QListWidgetItem(a.get("display") or a["name"])
+            item.setData(Qt.UserRole, a["id"])
+            item.setData(Qt.UserRole + 1, "   ".join(x for x in ("@" + a["name"], a.get("group"), a.get("note"),
+                                                              used_text(a.get("last_used"))) if x))
+            item.setData(Qt.UserRole + 2, status)
+            if a["id"] in self.icons:
+                item.setIcon(self.icons[a["id"]])
+            self.list.addItem(item)
+            item.setSelected(a["id"] in keep)
+        self.list.verticalScrollBar().setValue(scroll)
+
+    # ----- home and play statistics (same file format as the old program) -----
+    def build_home_tab(self, tabs):
+        page = ResizeWatch()
+        col = QVBoxLayout(page)
+        scroll = QScrollArea(widgetResizable=True, frameShape=QFrame.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        scroll.setWidget(page)
+        tabs.insertTab(0, scroll, "Home")
+        col.addWidget(QLabel("Home", objectName="title"))
+        bar = QFrame()
+        bar.setFixedSize(36, 3)
+        bar.setStyleSheet("background: %s; border-radius: 1px" % accent_color())
+        col.addWidget(bar)
+        sub = QLabel("Your accounts and how long they have been farming.")
+        sub.setStyleSheet("color: #8a91a6")
+        col.addWidget(sub)
+        self.home_info = QLabel(wordWrap=True)
+        self.home_info.setStyleSheet("color: #8a91a6")
+        col.addWidget(self.home_info)
+
+        row = QHBoxLayout()
+        for text, slot in (("Add account", self.add_login), ("Check cookies", self.check)):
+            b = QPushButton(text, objectName="accent" if text == "Add account" else "")
+            b.clicked.connect(lambda _=False, f=slot: f())
+            row.addWidget(b)
+        row.addStretch(1)
+        shown = QLabel("Show")
+        shown.setStyleSheet("color: #8a91a6")
+        row.addWidget(shown)
+        self.range_key = self.settings.get("home_range", "7")
+        if self.range_key not in ("7", "30", "all"):
+            self.range_key = "7"
+        self.range_group = QButtonGroup(self)
+        for text, key in (("7 days", "7"), ("30 days", "30"), ("All time", "all")):
+            b = QPushButton(text, objectName="range", checkable=True)
+            b.setCursor(Qt.PointingHandCursor)
+            b.setChecked(key == self.range_key)
+            b.clicked.connect(lambda _=False, k=key: self.change_range(k))
+            self.range_group.addButton(b)
+            row.addWidget(b)
+        col.addLayout(row)
+
+        tiles = QHBoxLayout()    # all five tiles stay in one line and share the width equally
+        tiles.setSpacing(8)
+        self.tiles = {}
+        for key, caption in (("total", "Time in game"), ("count", "Sessions"), ("avg", "Average session"),
+                             ("longest", "Longest session"), ("afk", "Anti-AFK inputs")):
+            tile = QFrame(objectName="tile")
+            tile.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+            tile.setMinimumWidth(0)
+            inner = QVBoxLayout(tile)
+            inner.setContentsMargins(12, 8, 12, 8)
+            inner.setSpacing(0)
+            tile.val = QLabel("-")
+            tile.val.setStyleSheet("font: bold 14pt 'Segoe UI'")
+            small = QLabel(caption)
+            small.setStyleSheet("color: #8a91a6; font-size: 8pt")
+            inner.addWidget(tile.val)
+            inner.addWidget(small)
+            self.tiles[key] = tile
+            tiles.addWidget(tile, 1)
+        col.addLayout(tiles)
+
+        self.charts = [
+            Chart("Time in game per day", "Hours your accounts spent in a game - hover a bar for the exact time.",
+                  None),
+            Chart("Time of day", "When your clients are most often in a game (your local time).", "#3b82f6",
+                  label_every=3),
+            Chart("Day of week", "Which days of the week you farm the most.", "#8b5cf6"),
+            Chart("By account", "Which accounts spent the most time in a game.", "#35c46f", horizontal=True),
+            Chart("By game", "Which games (places) they were in.", "#f59e0b", horizontal=True)]
+        self.chart_grid = QGridLayout()
+        self.chart_grid.setSpacing(10)
+        col.addLayout(self.chart_grid)
+        col.addStretch(1)
+        self.chart_cols = 0
+
+        def relayout(width):    # 2 columns when wide, 1 when narrow (with a margin so it never flickers)
+            cols = 2 if width >= (740 if self.chart_cols == 2 else 780) else 1
+            if cols == self.chart_cols:
+                return
+            self.chart_cols = cols
+            grid = self.chart_grid
+            for chart in self.charts:
+                grid.removeWidget(chart)
+            for c in range(2):
+                grid.setColumnStretch(c, 1 if c < cols else 0)
+            for i, chart in enumerate(self.charts):
+                if cols == 2:
+                    r, c, span = (0, 0, 2) if i == 0 else ((i + 1) // 2, (i + 1) % 2, 1)
+                else:
+                    r, c, span = i, 0, 1
+                grid.addWidget(chart, r, c, 1, span)
+        page.resized.connect(relayout)
+        relayout(page.width() or 900)
+
+        self.stats_db, self.sess_open, self.sess_pid = load_sessions(), {}, {}
+        self.stats_saved, self.home_last = time.time(), 0
+        tabs.setCurrentIndex(0)
+        self.home_page = scroll
+        tabs.currentChanged.connect(lambda _: self.update_home(True))
+        self.update_home(True)
+
+    def change_range(self, key):
+        self.range_key = key
+        self.save_value(None, "home_range", key)
+        self.update_home(True)
+
+    def update_home(self, force=False):
+        running = sum(p.poll() is None for p in self.procs.values())
+        self.home_info.setText("Accounts: %d     Running clients: %d     In a game now: %d     Multi-instance: %s" % (
+            len(self.accounts), running, len(self.sess_open), "ACTIVE" if self.multi.active else "NOT ACTIVE"))
+        now = time.time()
+        if not force and (not self.home_page.isVisible() or now - self.home_last < 15):
+            return
+        self.home_last = now
+        d = stats_aggregate(self.stats_db["sessions"], now, {"7": 7, "30": 30}.get(self.range_key))
+        first_day = time.strftime("%Y-%m-%d", time.localtime(d["ws"])) if d["ws"] else ""
+        values = {"total": fmt_dur(d["total"]) if d["total"] else "0m", "count": str(d["count"]),
+                  "avg": fmt_dur(d["avg"]) if d["count"] else "-",
+                  "longest": fmt_dur(d["longest"]) if d["count"] else "-",
+                  "afk": str(sum(n for day, n in self.stats_db["afk"].items() if day >= first_day))}
+        for key, tile in self.tiles.items():
+            tile.val.setText(values[key])
+        local = time.localtime(now)
+        charts = self.charts
+        charts[0].set_data(d["day_labels"], d["day_vals"], len(d["day_vals"]) - 1)
+        charts[1].set_data(["%02d" % i for i in range(24)], d["per_hour"], local.tm_hour)
+        charts[2].set_data(["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"], d["per_wd"], local.tm_wday)
+        for chart, key in ((charts[3], "by_acc"), (charts[4], "by_place")):
+            chart.set_data([name for name, _ in d[key]], [seconds for _, seconds in d[key]])
+
+    def set_ingame(self, uid, pid, info):
+        if info.get("type") != 2:
+            return self.sess_close(uid)
+        place = str(info.get("place") or "")
+        rec = self.sess_open.get(uid)
+        if rec and ((place and rec["p"] and rec["p"] != place) or self.sess_pid.get(uid) != pid):
+            self.sess_close(uid)
+            rec = None
+        if rec is None:
+            name = next((a["name"] for a in self.accounts if a["id"] == uid), str(uid))
+            rec = {"u": uid, "n": name, "p": place, "g": info.get("game") or "", "s": time.time(), "e": time.time()}
+            self.stats_db["sessions"].append(rec)
+            self.sess_open[uid], self.sess_pid[uid] = rec, pid
+        else:
+            rec["p"] = rec["p"] or place
+            rec["g"] = rec["g"] or info.get("game") or ""
+
+    def sess_close(self, uid):
+        rec = self.sess_open.pop(uid, None)
+        self.sess_pid.pop(uid, None)
+        if rec is None:
+            return
+        rec["e"] = time.time()
+        # under 15 s is a flicker, not a real session
+        if rec["e"] - rec["s"] < 15 and rec in self.stats_db["sessions"]:
+            self.stats_db["sessions"].remove(rec)
+
+    def sess_beat(self):
+        for uid, proc in list(self.procs.items()):
+            if proc.poll() is not None:
+                name = next((a["name"] for a in self.accounts if a["id"] == uid), uid)
+                self.log("[%s] Roblox closed" % name)
+                self.notify("ev_stop", "[%s] Roblox closed" % name)
+                del self.procs[uid]
+                self.sess_close(uid)
+        now = time.time()
+        for rec in self.sess_open.values():
+            rec["e"] = now
+        if now - self.stats_saved >= 60:
+            self.stats_saved = now
+            db = {"sessions": [dict(r) for r in self.stats_db["sessions"]], "afk": dict(self.stats_db["afk"])}
+            self.background(save_sessions, db)
+
+    def add_afk(self, count):
+        day = time.strftime("%Y-%m-%d")
+        self.stats_db["afk"][day] = self.stats_db["afk"].get(day, 0) + count
+
+    # ----- account menu -----
+    def show_menu(self, pos):
+        menu = QMenu(self)
+
+        def add(target, text, fn):
+            target.addAction(text).triggered.connect(lambda _=False: fn())
+
+        add(menu, "Launch selected", lambda: self.start_launch(self.selected()))
+        menu.addSeparator()
+        copy = menu.addMenu("Copy")
+        for text, kind in (("Username", "name"), ("Password", "pass"), ("Username:password", "both"),
+                           ("Profile link", "profile")):
+            add(copy, text, lambda k=kind: self.copy_info(k))
+        add(menu, "Show account details (age, Robux, Premium)", self.show_details)
+        add(menu, "Copy a fresh login ticket", self.copy_ticket)
+        add(menu, "Open profile in browser", lambda: [os.startfile(a["profile"]) for a in self.selected()])
+        add(menu, "Refresh cookie (rotates it, signs out other sessions)", self.refresh_cookies)
+        menu.addSeparator()
+        sort = menu.addMenu("Sort accounts by")
+        for text, key in (("Name (A-Z)", "name"), ("Display name (A-Z)", "display"), ("Group", "group"),
+                          ("Last used (newest first)", "used"), ("Running first", "running")):
+            add(sort, text, lambda k=key: self.sort_accounts(k))
+        move = menu.addMenu("Move to group")
+        add(move, "(no group)", lambda: self.set_group(""))
+        for g in sorted({a.get("group") for a in self.accounts if a.get("group")}):
+            add(move, g, lambda x=g: self.set_group(x))
+        add(move, "New group...", self.new_group)
+        add(menu, "Edit...", self.edit)
+        add(menu, "Remove", self.remove)
+        menu.addSeparator()
+        add(menu, "Re-login (update cookie, keep account)", self.relogin)
+        add(menu, "Add by cookie...", self.add_cookie)
+        add(menu, "Refresh status", lambda: self.background(self.load_live, set(), True))
+        add(menu, "Select all", self.list.selectAll)
+        add(menu, "Stop selected", self.stop_selected)
+        menu.exec(pos)
+
+    def picked(self):
+        accs = self.selected()
+        if not accs:
+            self.log("Select an account first.")
+        return accs
+
+    def to_clipboard(self, lines, message):
+        if lines:
+            QApplication.clipboard().setText("\n".join(lines))
+            self.log(message % len(lines))
+
+    def copy_info(self, kind):
+        lines = []
+        for a in self.picked():
+            password = dec_text(a.get("password", ""))
+            if kind in ("pass", "both") and not password:
+                self.log("No saved password for %s (re-add the account and type the password)" % a["name"])
+                continue
+            lines.append({"name": a["name"], "pass": password, "both": "%s:%s" % (a["name"], password),
+                          "profile": a["profile"]}[kind])
+        self.to_clipboard(lines, "Copied %d line(s) to clipboard.")
+
+    def show_details(self):
+        accs = self.picked()
+        if not accs:
+            return
+        self.log("Loading details for %d account(s)..." % len(accs))
+
+        def work():
+            out = []
+            for a in accs:
+                lines = ["%s (id %s)" % (a["name"], a["id"])]
+                try:
+                    session = make_session(load_cookie(a["id"]))
+                except Exception as e:
+                    out.append(lines[0] + "\n  Failed: %s" % e)
+                    continue
+                for title, url, read in (
+                        ("Created", "https://users.roblox.com/v1/users/%s" % a["id"],
+                         lambda r: (r.json().get("created") or "unknown")[:10]),
+                        ("Robux", "https://economy.roblox.com/v1/user/currency", lambda r: r.json().get("robux")),
+                        ("Premium", "https://premiumfeatures.roblox.com/v1/users/%s/validate-membership" % a["id"],
+                         lambda r: "yes" if r.text.strip().lower() == "true" else "no")):
+                    try:
+                        r = session.get(url, timeout=15)
+                        lines.append("  %s: %s" % (title, read(r) if r.status_code == 200 else "HTTP %d" % r.status_code))
+                    except Exception as e:
+                        lines.append("  %s: failed (%s)" % (title, e))
+                out.append("\n".join(lines))
+            self.bus.run.emit(lambda: QMessageBox.information(self, "Account details", "\n\n".join(out)))
+        self.background(work)
+
+    def copy_ticket(self):
+        accs = self.picked()
+
+        def work():
+            tickets = []
+            for a in accs:
+                try:
+                    tickets.append(get_ticket(load_cookie(a["id"])))
+                except Exception as e:
+                    self.log("[%s] ticket failed: %s" % (a["name"], e))
+            self.bus.run.emit(lambda: self.to_clipboard(
+                tickets, "Copied %d fresh login ticket(s). Treat them like a password."))
+        if accs:
+            self.background(work)
+
+    def refresh_cookies(self):
+        accs = self.picked()
+        if not accs or QMessageBox.question(
+                self, "Refresh cookie", "Rotate the cookie of %d account(s)?\nThis signs them out on all other "
+                                        "devices and sessions." % len(accs)) != QMessageBox.Yes:
+            return
+
+        def work():
+            for a in accs:
+                try:
+                    save_cookie(a["id"], refresh_cookie(load_cookie(a["id"])))
+                    self.log("[%s] cookie refreshed" % a["name"])
+                except Exception as e:
+                    self.log("[%s] cookie refresh failed: %s" % (a["name"], e))
+        self.background(work)
+
+    def store_accounts(self):
+        save_accounts(self.accounts)
+        self.refresh()
+
+    def sort_accounts(self, key):
+        run = {uid for uid, p in self.procs.items() if p.poll() is None}
+        keys = {"name": lambda a: a["name"].lower(),
+                "display": lambda a: (a.get("display") or a["name"]).lower(),
+                "group": lambda a: (not a.get("group"), (a.get("group") or "").lower(), a["name"].lower()),
+                "used": lambda a: -(a.get("last_used") or 0),
+                "running": lambda a: (a["id"] not in run, a["name"].lower())}
+        self.accounts.sort(key=keys[key])
+        self.store_accounts()
+        self.log("Accounts sorted (%s). This is also the launch order." % key)
+
+    def set_group(self, group):
+        accs = self.picked()
+        for a in accs:
+            a["group"] = group
+        self.store_accounts()
+        self.log("Moved %d account(s) to %s." % (len(accs), "'%s'" % group if group else "no group"))
+
+    def new_group(self):
+        name, ok = QInputDialog.getText(self, "New group", "Group name:")
+        if ok and name.strip():
+            self.set_group(name.strip())
+
+    def move_selected(self, step):
+        accs = self.accounts
+        chosen = {a["id"] for a in self.selected()}
+        # only visible rows swap places, so filters do not hide the movement
+        shown = [self.list.item(i).data(Qt.UserRole) for i in range(self.list.count())]
+        slots = [i for i, a in enumerate(accs) if a["id"] in shown]
+        order = range(1, len(slots)) if step < 0 else range(len(slots) - 2, -1, -1)
+        for k in order:
+            i, j = slots[k], slots[k + step]
+            if accs[i]["id"] in chosen and accs[j]["id"] not in chosen:
+                accs[i], accs[j] = accs[j], accs[i]
+        self.store_accounts()
+
+    def save_order(self):
+        by_id = {a["id"]: a for a in self.accounts}
+        shown = [self.list.item(i).data(Qt.UserRole) for i in range(self.list.count())]
+        visible = set(shown)
+        queue = iter(shown)
+        self.accounts = [by_id[next(queue)] if a["id"] in visible else a for a in self.accounts]
+        self.store_accounts()
+
+    def stop_selected(self):
+        for a in self.picked():
+            self.stop_account(a["id"])
+
+    def relogin(self):
+        accs = self.selected()
+        if len(accs) != 1:
+            return self.log("Select exactly one account to re-login.")
+        self.log("Opening the login window...")
+        self.background(self.login_worker, accs[0]["id"])
+
+    # ----- adding accounts -----
+    def add_login(self):
+        self.log("Opening the login window...")
+        self.background(self.login_worker)
+
+    def login_worker(self, expect=None):
+        fd, tmp = tempfile.mkstemp(suffix=".txt")
+        os.close(fd)
+        try:
+            # the same login window the old program uses, in its own process
+            done = subprocess.run([sys.executable] + ([] if getattr(sys, "frozen", False) else [os.path.abspath(__file__)]) + ["--login", tmp], stderr=subprocess.PIPE, text=True)
+            with open(tmp, encoding="utf-8") as f:
+                raw = f.read().strip()
+            if not raw:
+                self.log("pywebview is not installed, use More > Add by cookie."
+                         if "WEBVIEW_MISSING" in (done.stderr or "") else "Login cancelled.")
+                return
+            try:
+                data = json.loads(raw)
+            except ValueError:
+                data = {"cookie": raw}
+            self.finish_add(data.get("cookie", "").strip(), data.get("password", ""), expect)
+        finally:
+            os.remove(tmp)
+
+    def add_cookie(self):
+        cookie, ok = QInputDialog.getText(self, "Add by cookie", ".ROBLOSECURITY:", QLineEdit.Password)
+        if ok and cookie.strip():
+            self.background(self.finish_add, cookie.strip(), "")
+
+    def finish_add(self, cookie, password, expect=None):
+        uid, name, display = get_user_full(cookie)
+        if expect is not None and uid != expect:
+            return self.log("Signed in as %s, which is another account. Nothing changed." % name)
+        save_cookie(uid, cookie)
+
+        def apply():
+            old = next((a for a in self.accounts if a["id"] == uid), None)
+            entry = dict(old or {"note": "", "group": "", "password": "", "last_used": None})
+            entry.update(id=uid, name=name, display=display,
+                         profile="https://www.roblox.com/users/%d/profile" % uid)
+            if password:
+                entry["password"] = enc_text(password)
+            if old:
+                self.accounts[self.accounts.index(old)] = entry
+            else:
+                self.accounts.append(entry)
+            self.invalid.discard(uid)
+            save_accounts(self.accounts)
+            self.refresh()
+            self.log("%s: %s" % ("Login updated" if old else "Added", name))
+        self.bus.run.emit(apply)
+
+    # ----- selected account actions -----
+    def edit(self):
+        accs = self.selected()
+        if not accs:
+            return self.log("Select an account first.")
+        dlg = QDialog(self)
+        dlg.setWindowTitle("Edit: %d" % len(accs))
+        form = QFormLayout(dlg)
+        group = QLineEdit(accs[0].get("group", ""))
+        note = QLineEdit(accs[0].get("note", "") if len(accs) == 1 else "")
+        note.setEnabled(len(accs) == 1)
+        form.addRow("Group", group)
+        form.addRow("Description", note)
+        ok = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
+        ok.accepted.connect(dlg.accept)
+        ok.rejected.connect(dlg.reject)
+        form.addRow(ok)
+        if dlg.exec():
+            for a in accs:
+                a["group"] = group.text().strip()
+                if len(accs) == 1:
+                    a["note"] = note.text().strip()
+            save_accounts(self.accounts)
+            self.refresh()
+
+    def remove(self):
+        accs = self.selected()
+        if not accs:
+            return self.log("Select an account first.")
+        names = ", ".join(a["name"] for a in accs[:10]) + ("..." if len(accs) > 10 else "")
+        if QMessageBox.question(self, "Remove", "Remove %d account(s)?\n%s" % (len(accs), names)) != QMessageBox.Yes:
+            return
+        ids = {a["id"] for a in accs}
+        for uid in ids:
+            delete_cookie(uid)
+        self.accounts = [a for a in self.accounts if a["id"] not in ids]
+        save_accounts(self.accounts)
+        self.refresh()
+        self.log("Removed: %d" % len(ids))
+
+    def check(self):
+        accs = self.selected() or list(self.accounts)
+        self.log("Checking: %d" % len(accs))
+        self.background(self.check_worker, accs)
+
+    def check_worker(self, accs):
+        for a in accs:
+            try:
+                get_user_full(load_cookie(a["id"]))
+                bad, msg = False, "cookie is OK"
+            except requests.RequestException:
+                self.log("[%s] no connection, not checked" % a["name"])
+                continue
+            except Exception as e:
+                bad, msg = True, "invalid cookie: %s" % e
+
+            def apply(uid=a["id"], bad=bad):
+                (self.invalid.add if bad else self.invalid.discard)(uid)
+                self.refresh()
+            self.bus.run.emit(apply)
+            self.log("[%s] %s" % (a["name"], msg))
+            if bad:
+                self.notify("ev_signout", "[%s] %s" % (a["name"], msg))
+        self.log("Check finished.")
 
 
-def relaunch_as_admin():
-    # True when an elevated copy was started (the caller then exits); False when refused or not possible
-    try:
-        sh = ctypes.windll.shell32
-        sh.ShellExecuteW.restype = ctypes.c_void_p
-        params = "" if getattr(sys, "frozen", False) else '"%s"' % os.path.abspath(__file__)
-        r = sh.ShellExecuteW(None, "runas", sys.executable, params, BASE_DIR, 1)
-        return (r or 0) > 32
-    except Exception:
-        return False
-
-
-def spawn_multi_holder():
-    # hidden background copy of this script that keeps the Roblox singleton objects alive after the app is closed
-    exe = sys.executable
+def main():
     if getattr(sys, "frozen", False):
-        cmd = [exe, "--holder"]
-    else:
-        w = os.path.join(os.path.dirname(exe), "pythonw.exe")
-        if os.path.isfile(w):
-            exe = w
-        cmd = [exe, os.path.abspath(__file__), "--holder"]
-    subprocess.Popen(cmd, creationflags=0x00000008 | 0x00000200, stdin=subprocess.DEVNULL,
-                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True)
-
-
-def multi_holder():
-    quit_evt = K32.CreateEventW(None, True, False, "RobloxMultiManagerQuit")
-    lock = K32.CreateMutexW(None, False, "RobloxMultiManagerLock")
-    if K32.WaitForSingleObject(lock, 20000) not in (0, 0x80):   # wait until the closing app has exited
-        return
-    m = Multi()
-    m.mutex = K32.CreateMutexW(None, True, "ROBLOX_singletonMutex")
-    m.event = K32.CreateEventW(None, True, False, "ROBLOX_singletonEvent")
-    m.lock_cookies()
-    idle_since = None
+        # child processes (holder, login window) must unpack their own temp dir
+        os.environ["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
+    # background copies of this program: they run without the interface
+    if len(sys.argv) > 1 and sys.argv[1] == "--holder":
+        multi_holder()
+        return 0
+    if len(sys.argv) > 4 and sys.argv[1] == "--cleaner":
+        cleaner_server(int(sys.argv[2]), sys.argv[3], int(sys.argv[4]))
+        return 0
+    if len(sys.argv) > 2 and sys.argv[1] == "--login":
+        login_window(sys.argv[2], sys.argv[3] if len(sys.argv) > 3 else "")
+        return 0
+    opts = dict(OPT_DEFAULTS, **(load_settings().get("opts") or {}))
+    if opts["run_as_admin"] and "--no-admin" not in sys.argv and not is_admin() and relaunch_as_admin():
+        return 0
+    os.makedirs(COOKIES_DIR, exist_ok=True)
+    app = QApplication(sys.argv)
+    app.setStyleSheet(theme(load_settings().get("accent", "#5b8cff")))
+    # closes the old program (or its hidden helper), so only one of them writes the files
     try:
-        # a new app instance sets the quit event; no clients for 2 minutes also ends the holder
-        while K32.WaitForSingleObject(quit_evt, 1000) != 0:
-            if list_roblox_pids():
-                idle_since = None
-            elif idle_since is None:
-                idle_since = time.time()
-            elif time.time() - idle_since > 120:
-                break
-    finally:
-        m.stop()
+        quit_event, _lock = take_over_previous()
+    except RuntimeError as e:
+        QMessageBox.warning(None, "Account Manager", str(e))
+        return 1
+    if os.path.exists(ACCOUNTS_FILE):
+        shutil.copy2(ACCOUNTS_FILE, ACCOUNTS_FILE + ".bak")
+    icon = resource_path("icon.ico")
+    if os.path.exists(icon):
+        app.setWindowIcon(QIcon(icon))
+    window = Window()
+    window.show()
+    window.start_updates()
+    try:
+        for attr, value in ((20, 1), (35, 0x120D0B), (36, 0xF3ECE9)):
+            v = ctypes.c_int(value)
+            ctypes.windll.dwmapi.DwmSetWindowAttribute(wintypes.HWND(int(window.winId())), attr, ctypes.byref(v), 4)
+    except Exception:
+        pass
+    watch = QTimer(interval=500)    # a newer copy (either program) asks this one to close
+    watch.timeout.connect(lambda: K32.WaitForSingleObject(quit_event, 0) == 0 and window.quit_app())
+    watch.start()
+    code = app.exec()
+    if window.upd_restart:
+        args = [a for a in sys.argv[1:] if a == "--no-admin"]
+        subprocess.Popen([sys.executable] + args, cwd=BASE_DIR)
+    return code
 
 
 if __name__ == "__main__":
-    if getattr(sys, "frozen", False):
-        # child processes (holder, login window) must unpack their own temp dir, else the parent cannot delete its own
-        os.environ["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
-    if len(sys.argv) > 1 and sys.argv[1] == "--holder":
-        multi_holder()
-        sys.exit(0)
-    if len(sys.argv) > 4 and sys.argv[1] == "--cleaner":
-        cleaner_server(int(sys.argv[2]), sys.argv[3], int(sys.argv[4]))
-        sys.exit(0)
-    if len(sys.argv) > 2 and sys.argv[1] == "--login":
-        login_window(sys.argv[2], sys.argv[3] if len(sys.argv) > 3 else "")
-        sys.exit(0)
-    if (not is_admin() and "--no-admin" not in sys.argv
-            and (load_settings().get("opts") or {}).get("run_as_admin", True) and relaunch_as_admin()):
-        sys.exit(0)
-    try:
-        ctypes.windll.shcore.SetProcessDpiAwareness(1)
-    except Exception:
-        pass
-    os.makedirs(COOKIES_DIR, exist_ok=True)
-    try:
-        _quit_evt, _lock = take_over_previous()
-    except RuntimeError as e:
-        hidden = tk.Tk()
-        hidden.withdraw()
-        messagebox.showerror(APP_TITLE, str(e))
-        sys.exit(1)
-    tk_root = tk.Tk()
-    app = App(tk_root, _quit_evt)
-    tk_root.mainloop()
-    if app.upd_restart:
-        args = [a for a in sys.argv[1:] if a == "--no-admin"]
-        subprocess.Popen([sys.executable] + args, cwd=BASE_DIR)
+    sys.exit(main())

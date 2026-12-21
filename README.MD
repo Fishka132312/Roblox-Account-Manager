@@ -11,7 +11,7 @@
 
 ---
 
-Account Manager is a free Roblox account manager and multi-instance launcher for Windows, made by **fi6ka**. Add your accounts once, launch as many as you want at the same time and arrange their windows on your screen.
+Account Manager is a free Roblox account manager and multi-instance launcher for Windows, made by **fi6ka**. Add your accounts once, launch as many as you want at the same time and arrange their windows on your screen. The interface is built with Python and Qt (PySide6), so it stays smooth when you resize or maximize the window.
 
 ## Features
 
@@ -53,7 +53,7 @@ Account Manager is a free Roblox account manager and multi-instance launcher for
 
 Your accounts and settings are stored in the `RobloxMultiData` folder that is created next to the exe. Keep the exe in that folder.
 
-**From source** (needs Python 3.10+ on Windows):
+**From source** (needs Python 3.10+ on Windows; the interface uses PySide6):
 
 ```
 pip install -r requirements.txt
