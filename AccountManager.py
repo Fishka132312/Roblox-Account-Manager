@@ -1,5 +1,6 @@
 # Account Manager by fi6ka. Copyright (C) 2026 fi6ka. Licensed under GPL-3.0, see LICENSE.
 import base64
+import colorsys
 import ctypes
 import datetime as _dt
 import glob
@@ -24,7 +25,7 @@ import uuid
 from collections import deque
 from ctypes import wintypes
 import tkinter as tk
-from tkinter import ttk, messagebox, simpledialog, filedialog
+from tkinter import ttk, messagebox, simpledialog, filedialog, colorchooser
 from tkinter import font as tkfont
 
 import requests
@@ -57,7 +58,7 @@ COOKIES_DIR = os.path.join(APP_DIR, "cookies")
 ACCOUNTS_FILE = os.path.join(APP_DIR, "accounts.json")
 LOGIN_LOG = os.path.join(APP_DIR, "login_error.log")
 APP_TITLE = "Account Manager"
-APP_VERSION = "1.0.4"    # raised by build_release.py
+APP_VERSION = "1.0.5"    # raised by build_release.py
 SETTINGS_FILE = os.path.join(APP_DIR, "settings.json")
 STATS_FILE = os.path.join(APP_DIR, "sessions.json")
 PRESET_IMG_DIR = os.path.join(APP_DIR, "preset_images")
@@ -355,6 +356,9 @@ DEFAULT_SETTINGS = {
 UPDATE_REPO = "Fishka132312/Roblox-Account-Manager"
 UPDATE_JSON_URL = "https://raw.githubusercontent.com/%s/main/installer/updater.json" % UPDATE_REPO
 UPDATE_EXE_URL = "https://github.com/%s/raw/main/installer/AccountManager.exe" % UPDATE_REPO
+
+
+UPDATE_CHECK_EVERY = 60    # seconds between checks while the app is open
 
 
 def file_sha256(path):
@@ -2042,6 +2046,23 @@ def dark_titlebar(win):
 
 def inset_color():
     return mix(BG3, "#000000", 0.32)
+
+
+def color_wheel(size, back):
+    # hue goes around the circle, saturation grows from the center to the edge
+    br, bg, bb = _rgb(back)
+    r = size / 2.0
+    px = []
+    for y in range(size):
+        for x in range(size):
+            dx, dy = x + 0.5 - r, r - y - 0.5
+            d = math.hypot(dx, dy)
+            a = max(0.0, min(1.0, r - d))    # soft edge
+            c = colorsys.hsv_to_rgb((math.atan2(dy, dx) / (2 * math.pi)) % 1.0, min(1.0, d / r), 1.0)
+            px.append(tuple(int(v * 255 * a + k * (1 - a)) for v, k in zip(c, (br, bg, bb))))
+    img = Image.new("RGB", (size, size))
+    img.putdata(px)
+    return img
 
 
 def apply_palette(accent):
@@ -4709,6 +4730,7 @@ class App:
         root.title("%s %s" % (APP_TITLE, APP_VERSION))
         self.version = APP_VERSION
         self.upd_result, self.upd_info, self.upd_busy, self.upd_restart = None, None, False, False
+        self.my_hash, self.upd_told = None, None
         self.banner_closed = False    # the X hides the bar until the app is started again
         root.geometry("1240x780")
         root.minsize(720, 700)
@@ -4739,6 +4761,7 @@ class App:
         root.after(10000, remove_old_exes)    # the previous process may still have been closing
         if getattr(sys, "frozen", False):
             root.after(1500, lambda: self.check_updates(startup=True))
+            root.after(UPDATE_CHECK_EVERY * 1000, self.update_tick)
         if self.opts.get("check_logins"):
             threading.Thread(target=self.startup_check, daemon=True).start()
         for target in (self.live_loop, self.stats_loop, self.afk_loop, self.mem_loop, self.watch_loop, self.lay_loop, self.throttle_loop,
@@ -4804,7 +4827,36 @@ class App:
         except (AttributeError, tk.TclError):
             pass
 
+    def cover_window(self):
+        # a still picture of the window on top of it, so rebuilding the widgets is not visible
+        try:
+            from PIL import ImageGrab
+            self.root.update_idletasks()
+            x, y = self.root.winfo_rootx(), self.root.winfo_rooty()
+            w, h = self.root.winfo_width(), self.root.winfo_height()
+            shot = ImageTk.PhotoImage(ImageGrab.grab(bbox=(x, y, x + w, y + h), all_screens=True))
+            cover = tk.Toplevel(self.root)
+            cover.overrideredirect(True)
+            cover.geometry("%dx%d+%d+%d" % (w, h, x, y))
+            lbl = tk.Label(cover, image=shot, bd=0, highlightthickness=0)
+            lbl.image = shot
+            lbl.pack()
+            cover.attributes("-topmost", True)
+            cover.update()
+            return cover
+        except Exception:
+            return None    # without Pillow the change is simply visible
+
     def rebuild_ui(self):
+        cover = self.cover_window()
+        try:
+            self._rebuild_ui()
+            self.root.update()
+        finally:
+            if cover is not None:
+                self.root.after(200, cover.destroy)
+
+    def _rebuild_ui(self):
         old_log = self.log_text.get("1.0", "end-1c") if hasattr(self, "log_text") else ""
         try:
             list_pos = self.canvas.yview()[0]
@@ -4849,6 +4901,65 @@ class App:
         self.hex_var.set(color.lower())
         save_settings(self.settings)
         self.rebuild_ui()
+
+    def pick_color(self):
+        if Image is None or ImageTk is None:
+            col = colorchooser.askcolor(self.settings.get("accent", ACCENTS[0]), parent=self.root)[1]
+            if col:
+                self.set_accent(col)
+            return
+        start = self.settings.get("accent", ACCENTS[0])
+        h, s, v = colorsys.rgb_to_hsv(*(c / 255.0 for c in _rgb(start)))
+        size, pad = 220, 8
+        hs = [h, s]
+        win = tk.Toplevel(self.root, bg=BG2)
+        win.title("Pick a color")
+        win.resizable(False, False)
+        win.transient(self.root)
+        win.geometry("+%d+%d" % (self.root.winfo_rootx() + 220, self.root.winfo_rooty() + 120))
+        cv = tk.Canvas(win, width=size + 2 * pad, height=size + 2 * pad, bg=BG2, highlightthickness=0, cursor="crosshair")
+        cv.pack(padx=14, pady=(10, 4))
+        cv.wheel = ImageTk.PhotoImage(color_wheel(size, BG2))
+        cv.create_image(pad, pad, image=cv.wheel, anchor="nw")
+        bright = tk.IntVar(value=int(round(v * 100)))
+        mklabel(win, "Brightness", dim=True, font=FONT_S).pack()
+        RSlider(win, bright, 30, 100, lambda: None).pack()
+        preview = tk.Label(win, font=FONT_B, width=18, pady=6)
+        preview.pack(pady=8)
+
+        def current():
+            rgb = colorsys.hsv_to_rgb(hs[0], hs[1], bright.get() / 100.0)
+            return "#%02x%02x%02x" % tuple(int(round(c * 255)) for c in rgb)
+
+        def show(*_a):
+            col = current()
+            preview.config(text=col, bg=col, fg="#000000" if bright.get() > 60 and hs[1] < 0.6 else "#ffffff")
+            angle, d = hs[0] * 2 * math.pi, hs[1] * size / 2.0
+            x, y = pad + size / 2.0 + d * math.cos(angle), pad + size / 2.0 - d * math.sin(angle)
+            cv.delete("mark")
+            cv.create_oval(x - 7, y - 7, x + 7, y + 7, outline="#000000", width=4, tags="mark")
+            cv.create_oval(x - 7, y - 7, x + 7, y + 7, outline="#ffffff", width=2, tags="mark")
+
+        def move(e):
+            dx, dy = e.x - pad - size / 2.0, pad + size / 2.0 - e.y
+            hs[0] = (math.atan2(dy, dx) / (2 * math.pi)) % 1.0
+            hs[1] = min(1.0, math.hypot(dx, dy) / (size / 2.0))
+            show()
+
+        def apply():
+            col = current()
+            win.destroy()
+            self.set_accent(col)
+
+        cv.bind("<Button-1>", move)
+        cv.bind("<B1-Motion>", move)
+        bright.trace_add("write", show)
+        row = tk.Frame(win, bg=BG2)
+        row.pack(pady=(0, 12))
+        mkbtn(row, "Apply", apply, "accent").pack(side="left")
+        mkbtn(row, "Cancel", win.destroy).pack(side="left", padx=8)
+        show()
+        win.grab_set()
 
     def reset_look(self):
         self.settings["accent"] = ACCENTS[0]
@@ -8902,21 +9013,32 @@ class App:
         self.settings["auto_update"] = bool(self.upd_check.get())
         save_settings(self.settings)
 
+    def read_update_state(self):
+        # runs in a background thread
+        try:
+            info = fetch_update_info()
+            if self.my_hash is None and getattr(sys, "frozen", False):
+                self.my_hash = file_sha256(sys.executable)    # hashed once: this is the build that is running
+            return info, self.my_hash, None
+        except Exception as e:
+            return None, None, str(e)
+
     def check_updates(self, startup=False):
         if self.upd_busy:
             return
         self.upd_busy = True
         self.upd_status.config(text="Checking GitHub...", fg=FG)
+        self.bg(self.read_update_state, lambda res: self.show_update_result(res, startup))
 
-        def work():
-            try:
-                info = fetch_update_info()
-                mine = file_sha256(sys.executable) if getattr(sys, "frozen", False) else None
-                return info, mine, None
-            except Exception as e:
-                return None, None, str(e)
+    def update_tick(self):
+        # quiet check while the app is open: it only updates the bar, it never restarts the app by itself
+        def done(res):
+            if not self.upd_busy and not res[2] and res != self.upd_result:
+                self.show_update_result(res, False)
 
-        self.bg(work, lambda res: self.show_update_result(res, startup))
+        if not self.upd_busy:
+            self.bg(self.read_update_state, done)
+        self.root.after(UPDATE_CHECK_EVERY * 1000, self.update_tick)
 
     def show_update_result(self, res, startup):
         info, mine, error = res
@@ -8927,7 +9049,9 @@ class App:
             self.version = info.get("version", APP_VERSION)
         elif mine and version_tuple(info.get("version")) > version_tuple(APP_VERSION):
             self.upd_info = info
-            self.log("Update available: version %s (you have %s)." % (info.get("version"), self.version))
+            if self.upd_told != info.get("version"):    # one log line per new version
+                self.upd_told = info.get("version")
+                self.log("Update available: version %s (you have %s)." % (info.get("version"), self.version))
         self.render_update()
         if startup and self.upd_info and self.settings.get("auto_update", False):
             self.install_update(auto=True)
@@ -9013,6 +9137,7 @@ class App:
             return None
 
         def restart():
+            self.upd_busy = True    # the new exe is in place, no further checks
             if self.launching:    # never restart in the middle of a launch
                 self.root.after(2000, restart)
                 return
@@ -9147,6 +9272,7 @@ class App:
             s.pack(side="left", padx=2)
         mkentry(sw, self.hex_var, 8).pack(side="left", padx=(10, 4))
         mkbtn(sw, "Set", lambda: self.set_accent(self.hex_var.get().strip()), padx=10).pack(side="left")
+        mkbtn(sw, "Palette", self.pick_color, padx=10).pack(side="left", padx=4)
 
         row = tk.Frame(f, bg=BG2)
         row.pack(anchor="w", pady=10)
