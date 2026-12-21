@@ -3,9 +3,9 @@ import hashlib
 import json
 import os
 import re
-import shutil
 import subprocess
 import sys
+import tempfile
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 SOURCE = os.path.join(ROOT, "AccountManager.py")
@@ -16,13 +16,13 @@ EXE_NAME = "AccountManager.exe"
 
 
 def build_exe():
-    cmd = [sys.executable, "-m", "PyInstaller", "--onefile", "--noconsole", "--clean", "-y",
-           "--name", "AccountManager", "--distpath", os.path.join(ROOT, "dist"),
-           "--workpath", os.path.join(ROOT, "build"), "--specpath", os.path.join(ROOT, "build"), SOURCE]
-    if os.path.isfile(ICON):
-        cmd[-1:-1] = ["--icon", ICON, "--add-data", ICON + os.pathsep + "."]
-    subprocess.run(cmd, check=True, cwd=ROOT)
-    return os.path.join(ROOT, "dist", EXE_NAME)
+    if not os.path.isfile(ICON):
+        raise SystemExit("icon.ico was not found next to build_release.py")
+    work = os.path.join(tempfile.gettempdir(), "pi_build")    # temporary files stay outside the project
+    subprocess.run([sys.executable, "-m", "PyInstaller", "--onefile", "--noconsole", "--uac-admin", "-y",
+                    "--icon", ICON, "--add-data", ICON + os.pathsep + ".", "--name", "AccountManager",
+                    "--distpath", OUT_DIR, "--workpath", work, "--specpath", work, SOURCE], check=True, cwd=ROOT)
+    return os.path.join(OUT_DIR, EXE_NAME)
 
 
 def sha256_of(path):
@@ -82,11 +82,8 @@ def main():
         with open(SOURCE, "w", encoding="utf-8", newline="") as f:
             f.write(old_source)    # nothing was built, keep the old number
         raise
-    os.makedirs(OUT_DIR, exist_ok=True)
-    release_path = shutil.copy2(exe_path, os.path.join(OUT_DIR, EXE_NAME))
-    write_updater(version, notes, release_path)
-    shutil.rmtree(os.path.join(ROOT, "build"), ignore_errors=True)
-    size_mb = os.path.getsize(release_path) / 1048576
+    write_updater(version, notes, exe_path)
+    size_mb = os.path.getsize(exe_path) / 1048576
     ctypes.windll.user32.MessageBoxW(0, "Release %s is ready.\nExe: %.1f MB\nCommit and push the installer folder, GitHub will build the zip." % (version, size_mb),
                                      "Account Manager", 0x40)
 
