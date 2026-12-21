@@ -64,24 +64,21 @@ function Tilt({ children, grow, onActive }: { children: React.ReactNode; grow: n
 // fixed lean of each card: x px, y px, degrees
 const LEAN = [[-6, -4, -4], [0, -8, 3], [8, -2, 4], [-8, 6, 3], [2, 8, -3], [8, 4, -4]];
 
-function Win({ i, open }: { i: number; open: (src: string) => void }) {
+function Win({ i }: { i: number }) {
   const [video, setVideo] = useState(false);
-  const player = useRef<HTMLVideoElement>(null);
   const src = `alts/${i + 1}.mp4`;
-  const active = (on: boolean) => { if (on) player.current?.play().catch(() => {}); else player.current?.pause(); };
   return (
     <motion.div {...rise} className="relative hover:z-20 focus-within:z-20">
       <div style={{ translate: `${LEAN[i][0]}px ${LEAN[i][1]}px`, rotate: `${LEAN[i][2]}deg` }}>
-      <Tilt grow={1.1} onActive={active}>
-        <button type="button" onClick={() => { active(false); if (video) open(src); }} aria-label={video ? `Open video ${i + 1}` : `Window ${i + 1}`}
-          className={`flex aspect-video w-full flex-col overflow-hidden rounded-lg border border-white/25 bg-[#10131b] shadow-2xl ${video ? "cursor-zoom-in" : ""}`}>
+      <Tilt grow={1.1}>
+        <div className="flex aspect-video w-full flex-col overflow-hidden rounded-lg border border-white/25 bg-[#10131b] shadow-2xl">
           <span className="metal flex h-5 w-full shrink-0 items-center justify-end gap-1 px-2 sm:h-7">{[0, 1, 2].map(k => <span key={k} className="size-1.5 rounded-full bg-black/70" />)}</span>
           <span className="relative grid w-full flex-1 place-items-center overflow-hidden">
             <span className="chrome-text font-display text-2xl uppercase sm:text-5xl">Alt {i + 1}</span>
-            <video ref={player} src={`${src}#t=0.1`} muted loop playsInline preload="metadata" onLoadedMetadata={() => setVideo(true)}
+            <video autoPlay src={`${src}#t=0.1`} muted loop playsInline preload="metadata" onLoadedMetadata={() => setVideo(true)}
               className={`absolute inset-0 size-full object-cover ${video ? "" : "opacity-0"}`} />
           </span>
-        </button>
+        </div>
       </Tilt>
       </div>
     </motion.div>
@@ -118,14 +115,14 @@ function Screens() {
   );
 }
 
-function Layout({ open }: { open: (src: string) => void }) {
+function Layout() {
   return (
     <section className="px-4 py-24 sm:px-10">
       <motion.h2 {...rise} className="text-center font-display text-5xl uppercase sm:text-7xl">See it in action</motion.h2>
       <div className="mx-auto my-12 grid max-w-6xl grid-cols-2 gap-x-5 gap-y-10 md:grid-cols-3 md:gap-x-10 md:gap-y-20">
-        {[0, 1, 2, 3, 4, 5].map(i => <Win key={i} i={i} open={open} />)}
+        {[0, 1, 2, 3, 4, 5].map(i => <Win key={i} i={i} />)}
       </div>
-      <p className="mx-auto max-w-xl text-center text-slate-300">Hover over a window to watch it in action.</p>
+      <p className="mx-auto max-w-xl text-center text-slate-300">Every window at work, side by side.</p>
     </section>
   );
 }
@@ -147,9 +144,6 @@ export default function App() {
     fetch(`${RAW}/updater.json`).then(r => r.json()).then(d => setVersion(d.version ?? "")).catch(() => {});
   }, []);
   const { scrollYProgress } = useScroll();
-  const [shown, setShown] = useState("");
-  const dialog = useRef<HTMLDialogElement>(null);
-  useEffect(() => { if (shown) dialog.current?.showModal(); }, [shown]);
 
   return (
     <MotionConfig reducedMotion="never">
@@ -174,11 +168,6 @@ export default function App() {
           <span key={l} className="depth metal absolute h-28 w-44 rounded-xl opacity-15 blur-[4px]" style={{ left: `${l}%`, top: `${t}%`, "--d": `${d}px` } as React.CSSProperties} />
         ))}
       </div>
-            <dialog ref={dialog} onClose={() => setShown("")} onClick={() => dialog.current?.close()}
-        className="m-auto w-[min(94vw,1200px)] cursor-zoom-out bg-transparent backdrop:bg-black/80 backdrop:backdrop-blur-lg">
-        {shown && <video src={shown} autoPlay loop controls className="w-full rounded-xl" onClick={e => e.stopPropagation()} />}
-        <button type="button" className="btn btn-chrome mx-auto mt-4 flex">Close</button>
-      </dialog>
 
       <div aria-hidden className="glow" />
 
@@ -205,7 +194,7 @@ export default function App() {
         </section>
 
         <Band />
-        <Layout open={setShown} />
+        <Layout />
         <Screens />
 
         <section id="features" className="scroll-mt-20">
