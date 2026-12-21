@@ -5,6 +5,7 @@
 **Run, manage and launch many Roblox accounts at once, with window layouts, presets and performance tools.**
 
 [![Download](https://img.shields.io/badge/Download-latest-5B8CFF?style=for-the-badge)](https://raw.githubusercontent.com/Fishka132312/Roblox-Account-Manager/main/installer/AccountManager.zip)
+[![Website](https://img.shields.io/badge/Website-visit-C4CAD6?style=for-the-badge)](https://fishka132312.github.io/Roblox-Account-Manager/)
 [![License](https://img.shields.io/badge/License-GPL--3.0-blue?style=for-the-badge)](LICENSE)
 
 </div>

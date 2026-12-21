@@ -35,3 +35,11 @@ body { background: radial-gradient(60rem 40rem at 95% -5%, #25324a88, transparen
   *, *::before { animation: none !important; transition: none !important; }
   .ring { transform: rotateX(68deg); }
 }
+.float { animation: float 7s ease-in-out infinite alternate; }
+.shine { position: relative; overflow: hidden; transition: scale .2s; }
+.shine:hover { scale: 1.06; }
+.shine::after { content: ""; position: absolute; inset: 0; background: linear-gradient(110deg, transparent 35%, #fff 50%, transparent 65%); translate: -110% 0; animation: shine 3.5s infinite; }
+.row { transition: background-color .3s, color .3s; }
+@media (hover: hover) { .row:hover { background: #e6e9f0; color: #07080b; } }
+@keyframes float { from { translate: 0 -3% } to { translate: 0 3% } }
+@keyframes shine { 40%, 100% { translate: 110% 0 } }
