@@ -63,7 +63,7 @@ python AccountManager.py
 ## Safety
 
 - Cookies, passwords and the webhook / bot token are encrypted with Windows DPAPI: only the same Windows user on the same PC can decrypt them.
-- Your data stays on your PC. The app talks to Roblox, and to Discord only if you set up a webhook or bot.
+- Your data stays on your PC. The app talks to Roblox, to GitHub to check for updates, and to Discord only if you set up a webhook or bot.
 - Never share the `RobloxMultiData` folder. A cookie is a login.
 
 ## Warning: use at your own risk
@@ -80,7 +80,7 @@ Running several Roblox clients and automating input (multi-instance, anti-AFK, m
 
 **My antivirus flags the exe.** The program automates windows and keyboard input, and exe files built with PyInstaller are often flagged by mistake. The source is in this repository, so you can read it or build the exe yourself.
 
-**How do I update?** Download the zip again and replace `AccountManager.exe`. Keep your `RobloxMultiData` folder.
+**How do I update?** The app offers new versions itself (Settings > Updates). Your `RobloxMultiData` folder stays.
 
 **What is `installer/updater.json`?** It holds the latest version number, the download link and the SHA-256 of the zip, so the app can check for updates.
 

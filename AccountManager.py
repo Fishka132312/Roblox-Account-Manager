@@ -2,6 +2,8 @@
 import base64
 import ctypes
 import datetime as _dt
+import glob
+import hashlib
 import json
 import math
 import os
@@ -346,6 +348,68 @@ DEFAULT_SETTINGS = {
     "auto_priority": False, "antiafk": False, "afk_minutes": 10, "columns": 3,
     "accent": "#5b8cff",
 }
+
+
+# ---------------------------------------------------------------- auto update (GitHub)
+UPDATE_REPO = "Fishka132312/Roblox-Account-Manager"
+UPDATE_JSON_URL = "https://raw.githubusercontent.com/%s/main/installer/updater.json" % UPDATE_REPO
+UPDATE_EXE_URL = "https://github.com/%s/raw/main/installer/AccountManager.exe" % UPDATE_REPO
+
+
+def file_sha256(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def fetch_update_info():
+    r = requests.get(UPDATE_JSON_URL, timeout=15)
+    r.raise_for_status()
+    info = r.json()
+    if not info.get("exe_sha256"):
+        raise ValueError("updater.json has no exe_sha256")
+    return info
+
+
+def download_update(sha256, dest, progress):
+    r = requests.get(UPDATE_EXE_URL, stream=True, timeout=(10, 60))
+    r.raise_for_status()
+    total, done, last = int(r.headers.get("content-length") or 0), 0, -1
+    h = hashlib.sha256()
+    with open(dest, "wb") as f:
+        for chunk in r.iter_content(1 << 18):
+            f.write(chunk)
+            h.update(chunk)
+            done += len(chunk)
+            pct = done * 100 // total if total else 0
+            if pct != last:
+                last = pct
+                progress(pct)
+    if h.hexdigest() != sha256:
+        raise ValueError("The downloaded file does not match updater.json. Try again in a few minutes.")
+
+
+def swap_exe(exe, new):
+    # Windows lets a running exe be renamed, but not overwritten
+    old = "%s.%d.old" % (exe, int(time.time()))
+    os.replace(exe, old)
+    try:
+        os.replace(new, exe)
+    except OSError:
+        os.replace(old, exe)
+        raise
+
+
+def remove_old_exes():
+    if not getattr(sys, "frozen", False):
+        return
+    for path in glob.glob(glob.escape(sys.executable) + ".*.old"):
+        try:
+            os.remove(path)
+        except OSError:
+            pass    # still in use, removed at a later start
 
 
 # ---------------------------------------------------------------- settings
@@ -4663,6 +4727,10 @@ class App:
         self.hub.start()
         self.lay_hotkeys_apply()
         root.after(3000, self.run_startup_preset)
+        remove_old_exes()
+        root.after(10000, remove_old_exes)    # the previous process may still have been closing
+        if getattr(sys, "frozen", False) and self.settings.get("check_updates", True):
+            root.after(1500, lambda: self.check_updates(ask=True))
         if self.opts.get("check_logins"):
             threading.Thread(target=self.startup_check, daemon=True).start()
         for target in (self.live_loop, self.stats_loop, self.afk_loop, self.mem_loop, self.watch_loop, self.lay_loop, self.throttle_loop,
@@ -8793,6 +8861,111 @@ class App:
     def wh_check_bot(self):
         return self.hub.check_bot()
 
+    # ----- updates -----
+    def build_update_section(self, f):
+        self.upd_info, self.upd_busy, self.upd_restart = None, False, False
+        self.upd_check = tk.BooleanVar(value=bool(self.settings.get("check_updates", True)))
+        self.section(f, "Updates")
+        self.upd_status = mklabel(f, "Not checked yet.", justify="left", wraplength=560)
+        self.upd_status.pack(anchor="w", padx=(3, 0))
+        self.upd_details = mklabel(f, "", dim=True, font=FONT_S, justify="left", wraplength=560)
+        self.upd_details.pack(anchor="w", padx=(3, 0), pady=(2, 6))
+        row = tk.Frame(f, bg=BG2)
+        row.pack(anchor="w", pady=(0, 6))
+        mkbtn(row, "Check for updates", self.check_updates).pack(side="left")
+        mkbtn(row, "Update now", self.install_update).pack(side="left", padx=8)
+        self.check_line(f, "Check for updates when the app starts", self.upd_check, self.on_upd_check_change,
+                        "Compares this exe with the one on GitHub. Nothing is installed without asking you.",
+                        "You are asked before anything is installed.")
+
+    def on_upd_check_change(self, *_a):
+        self.settings["check_updates"] = bool(self.upd_check.get())
+        save_settings(self.settings)
+
+    def check_updates(self, ask=False):
+        if self.upd_busy:
+            return
+        self.upd_busy = True
+        self.upd_status.config(text="Checking GitHub...", fg=FG)
+
+        def work():
+            try:
+                info = fetch_update_info()
+                mine = file_sha256(sys.executable) if getattr(sys, "frozen", False) else None
+                return info, mine, None
+            except Exception as e:
+                return None, None, str(e)
+
+        self.bg(work, lambda res: self.show_update_result(res, ask))
+
+    def show_update_result(self, res, ask):
+        info, mine, error = res
+        self.upd_busy, self.upd_info = False, None
+        if error:
+            self.upd_status.config(text="Could not check for updates.", fg=BAD_RED)
+            self.upd_details.config(text=error)
+            self.log("Update check failed: %s" % error)
+            return
+        version = info.get("version", "?")
+        notes = info.get("changelog") or []
+        text = "What's new:\n" + "\n".join("- %s" % n for n in notes) if notes else ""
+        if mine is None:
+            self.upd_status.config(text="Latest version: %s. Updating works only in the exe." % version, fg=FG)
+        elif mine == info["exe_sha256"]:
+            self.upd_status.config(text="You have the latest version (%s)." % version, fg=OK_GREEN)
+        else:
+            self.upd_info = info
+            self.upd_status.config(text="Update available: version %s." % version, fg=ACCENT_TXT)
+            self.log("Update available: version %s (Settings > Updates)." % version)
+        self.upd_details.config(text="%s\n%s" % (text, "Your build: %s" % mine[:8] if mine else ""))
+        if ask and self.upd_info:
+            self.install_update()
+
+    def install_update(self):
+        info = self.upd_info
+        if self.upd_busy:
+            return
+        if not info:
+            self.check_updates(ask=True)
+            return
+        if self.launching:
+            messagebox.showinfo(APP_TITLE, "Wait until the accounts have launched, then update.")
+            return
+        if not messagebox.askyesno("Update", "Version %s is available. Install it now?\n\n"
+                                   "The app will restart. Your accounts and settings stay." % info.get("version", "?")):
+            return
+        self.upd_busy = True
+        exe = sys.executable
+        new = exe + ".new"
+
+        def progress(pct):
+            self.q.put(lambda: self.upd_status.config(text="Downloading... %d%%" % pct, fg=FG))
+
+        def work():
+            try:
+                download_update(info["exe_sha256"], new, progress)
+                swap_exe(exe, new)
+            except Exception as e:
+                try:
+                    os.remove(new)
+                except OSError:
+                    pass
+                return str(e)
+            return None
+
+        def done(error):
+            self.upd_busy = False
+            if error:
+                self.upd_status.config(text="Update failed.", fg=BAD_RED)
+                self.upd_details.config(text=error)
+                self.log("Update failed: %s" % error)
+                messagebox.showerror("Update", "Update failed:\n%s" % error)
+                return
+            self.upd_restart = True
+            self.close()
+
+        self.bg(work, done)
+
     def build_settings_page(self):
         f = self.new_scroll_page("settings", "Settings")
         box = tk.Frame(f, bg=BG2)
@@ -8820,6 +8993,7 @@ class App:
         self.o_afk = tk.StringVar(value=AFK_LABELS.get(o["afk_action"], AFK_LABELS["click"]))
         ch = self.on_opt_change
 
+        self.build_update_section(f)
         self.section(f, "Launching")
         self.line(f, "Launch method", lambda r: mkcombo(r, self.o_method, list(LAUNCH_LABELS.values()), 44, ch).pack(side="left"),
                   "Direct: starts RobloxPlayerBeta.exe itself, the window is tracked at once.\n"
@@ -9974,5 +10148,8 @@ if __name__ == "__main__":
         messagebox.showerror(APP_TITLE, str(e))
         sys.exit(1)
     tk_root = tk.Tk()
-    App(tk_root, _quit_evt)
+    app = App(tk_root, _quit_evt)
     tk_root.mainloop()
+    if app.upd_restart:
+        args = [a for a in sys.argv[1:] if a == "--no-admin"]
+        subprocess.Popen([sys.executable] + args, cwd=BASE_DIR)
