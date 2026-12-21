@@ -49,7 +49,7 @@ def write_updater(version, notes):
             data = json.load(f)
     data["name"] = "Account Manager"
     data["version"] = version
-    data.setdefault("download", "https://github.com/YOUR_USER/YOUR_REPO/raw/main/installer/AccountManager.zip")
+    data.setdefault("download", "https://github.com/Fishka132312/Roblox-Account-Manager/raw/main/installer/AccountManager.zip")
     data["sha256"] = sha256_of(ZIP_PATH)
     data["size"] = os.path.getsize(ZIP_PATH)
     data["changelog"] = notes or data.get("changelog", [])
