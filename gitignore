@@ -1,0 +1,6 @@
+RobloxMultiData/
+__pycache__/
+*.pyc
+build/
+dist/
+*.spec
