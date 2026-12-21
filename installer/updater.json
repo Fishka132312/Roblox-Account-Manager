@@ -2,9 +2,10 @@
   "name": "Account Manager",
   "version": "1.0.0",
   "download": "https://github.com/Fishka132312/Roblox-Account-Manager/raw/main/installer/AccountManager.zip",
-  "sha256": "",
-  "size": 0,
+  "sha256": "ff5ff230d27650ecb24a2aac080c422609063e90615e79d14799e4e6c737bd3e",
+  "size": 35903483,
   "changelog": [
     "yes"
-  ]
+  ],
+  "exe_sha256": "f1a57e9c7f7016a81ba236a688249b19c3fea2a80babcf876f4dac3d83ccb771"
 }
