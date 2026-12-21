@@ -57,7 +57,7 @@ COOKIES_DIR = os.path.join(APP_DIR, "cookies")
 ACCOUNTS_FILE = os.path.join(APP_DIR, "accounts.json")
 LOGIN_LOG = os.path.join(APP_DIR, "login_error.log")
 APP_TITLE = "Account Manager"
-APP_VERSION = "1.0.3"    # raised by build_release.py
+APP_VERSION = "1.0.4"    # raised by build_release.py
 SETTINGS_FILE = os.path.join(APP_DIR, "settings.json")
 STATS_FILE = os.path.join(APP_DIR, "sessions.json")
 PRESET_IMG_DIR = os.path.join(APP_DIR, "preset_images")
@@ -4709,6 +4709,7 @@ class App:
         root.title("%s %s" % (APP_TITLE, APP_VERSION))
         self.version = APP_VERSION
         self.upd_result, self.upd_info, self.upd_busy, self.upd_restart = None, None, False, False
+        self.banner_closed = False    # the X hides the bar until the app is started again
         root.geometry("1240x780")
         root.minsize(720, 700)
         self.blank = tk.PhotoImage(width=40, height=40)
@@ -4737,7 +4738,7 @@ class App:
         remove_old_exes()
         root.after(10000, remove_old_exes)    # the previous process may still have been closing
         if getattr(sys, "frozen", False):
-            root.after(1500, lambda: self.check_updates(ask=bool(self.settings.get("check_updates", True))))
+            root.after(1500, lambda: self.check_updates(startup=True))
         if self.opts.get("check_logins"):
             threading.Thread(target=self.startup_check, daemon=True).start()
         for target in (self.live_loop, self.stats_loop, self.afk_loop, self.mem_loop, self.watch_loop, self.lay_loop, self.throttle_loop,
@@ -8880,7 +8881,7 @@ class App:
 
     # ----- updates -----
     def build_update_section(self, f):
-        self.upd_check = tk.BooleanVar(value=bool(self.settings.get("check_updates", True)))
+        self.upd_check = tk.BooleanVar(value=bool(self.settings.get("auto_update", False)))
         self.section(f, "Updates")
         self.upd_current = mklabel(f, "", font=FONT_B)
         self.upd_current.pack(anchor="w", padx=(3, 0), pady=(0, 2))
@@ -8892,16 +8893,16 @@ class App:
         row.pack(anchor="w", pady=(0, 6))
         mkbtn(row, "Check for updates", self.check_updates).pack(side="left")
         mkbtn(row, "Update now", self.install_update).pack(side="left", padx=8)
-        self.check_line(f, "Offer to install updates when the app starts", self.upd_check, self.on_upd_check_change,
-                        "Compares this exe with the one on GitHub. Nothing is installed without asking you.",
-                        "When off, an outdated version only shows a bar at the top.")
+        self.check_line(f, "Auto-update", self.upd_check, self.on_upd_check_change,
+                        "When the app starts and a newer version is on GitHub, it is installed and the app restarts.",
+                        "When off, a bar at the top tells you that your version is outdated.")
         self.render_update()
 
     def on_upd_check_change(self, *_a):
-        self.settings["check_updates"] = bool(self.upd_check.get())
+        self.settings["auto_update"] = bool(self.upd_check.get())
         save_settings(self.settings)
 
-    def check_updates(self, ask=False):
+    def check_updates(self, startup=False):
         if self.upd_busy:
             return
         self.upd_busy = True
@@ -8915,9 +8916,9 @@ class App:
             except Exception as e:
                 return None, None, str(e)
 
-        self.bg(work, lambda res: self.show_update_result(res, ask))
+        self.bg(work, lambda res: self.show_update_result(res, startup))
 
-    def show_update_result(self, res, ask):
+    def show_update_result(self, res, startup):
         info, mine, error = res
         self.upd_busy, self.upd_info, self.upd_result = False, None, res
         if error:
@@ -8928,8 +8929,8 @@ class App:
             self.upd_info = info
             self.log("Update available: version %s (you have %s)." % (info.get("version"), self.version))
         self.render_update()
-        if ask and self.upd_info:
-            self.install_update()
+        if startup and self.upd_info and self.settings.get("auto_update", False):
+            self.install_update(auto=True)
 
     def render_update(self):
         self.root.title("%s %s" % (APP_TITLE, self.version))
@@ -8966,33 +8967,30 @@ class App:
         if not hasattr(self, "banner_label"):
             return
         info = self.upd_info
-        self.banner_on = bool(info) and self.settings.get("update_dismissed") != info["exe_sha256"]
+        self.banner_on = bool(info) and not self.banner_closed
         if self.banner_on:
             self.banner_label.config(text="Outdated version %s  \u2192  %s is available" % (self.version, info.get("version")))
         self.relayout()
 
     def dismiss_banner(self):
-        # hidden for this version only; a newer release shows the bar again
-        if self.upd_info:
-            self.settings["update_dismissed"] = self.upd_info["exe_sha256"]
-            save_settings(self.settings)
+        self.banner_closed = True
         self.show_banner()
 
     def set_update_text(self, text):
         self.upd_status.config(text=text, fg=FG)
         self.banner_label.config(text=text)
 
-    def install_update(self):
+    def install_update(self, auto=False):
         info = self.upd_info
         if self.upd_busy:
             return
         if not info:
-            self.check_updates(ask=True)
+            self.check_updates()
             return
-        if self.launching:
+        if self.launching and not auto:
             messagebox.showinfo(APP_TITLE, "Wait until the accounts have launched, then update.")
             return
-        if not messagebox.askyesno("Update", "Version %s is available. Install it now?\n\n"
+        if not auto and not messagebox.askyesno("Update", "Version %s is available. Install it now?\n\n"
                                    "The app will restart. Your accounts and settings stay." % info.get("version", "?")):
             return
         self.upd_busy = True
@@ -9014,6 +9012,13 @@ class App:
                 return str(e)
             return None
 
+        def restart():
+            if self.launching:    # never restart in the middle of a launch
+                self.root.after(2000, restart)
+                return
+            self.upd_restart = True
+            self.close()
+
         def done(error):
             self.upd_busy = False
             if error:
@@ -9021,10 +9026,10 @@ class App:
                 self.upd_details.config(text=error)
                 self.log("Update failed: %s" % error)
                 self.show_banner()
-                messagebox.showerror("Update", "Update failed:\n%s" % error)
+                if not auto:
+                    messagebox.showerror("Update", "Update failed:\n%s" % error)
                 return
-            self.upd_restart = True
-            self.close()
+            restart()
 
         self.bg(work, done)
 
