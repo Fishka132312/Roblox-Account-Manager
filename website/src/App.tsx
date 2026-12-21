@@ -62,7 +62,7 @@ function Tilt({ children, grow, onActive }: { children: React.ReactNode; grow: n
 }
 
 // fixed lean of each card: x px, y px, degrees
-const LEAN = [[-6, 10, -5], [0, -12, 3], [8, 6, 6], [-10, -4, 4], [4, 14, -4], [10, -8, -6]];
+const LEAN = [[-6, -4, -4], [0, -8, 3], [8, -2, 4], [-8, 6, 3], [2, 8, -3], [8, 4, -4]];
 
 function Win({ i, open }: { i: number; open: (src: string) => void }) {
   const [video, setVideo] = useState(false);
@@ -122,7 +122,7 @@ function Layout({ open }: { open: (src: string) => void }) {
   return (
     <section className="px-4 py-24 sm:px-10">
       <motion.h2 {...rise} className="text-center font-display text-5xl uppercase sm:text-7xl">See it in action</motion.h2>
-      <div className="mx-auto my-12 grid max-w-6xl grid-cols-2 gap-5 md:grid-cols-3 md:gap-8">
+      <div className="mx-auto my-12 grid max-w-6xl grid-cols-2 gap-x-5 gap-y-10 md:grid-cols-3 md:gap-x-10 md:gap-y-20">
         {[0, 1, 2, 3, 4, 5].map(i => <Win key={i} i={i} open={open} />)}
       </div>
       <p className="mx-auto max-w-xl text-center text-slate-300">Hover over a window to watch it in action.</p>

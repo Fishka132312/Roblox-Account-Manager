@@ -46,3 +46,12 @@ body { color: #e6e9f0; @apply font-sans antialiased; }
   will-change: transform; background: radial-gradient(closest-side, #ffffff24, transparent);
   transform: translate3d(calc((var(--tx) + .5) * 100vw), calc((var(--ty) + .5) * 100vh), 0); }
 @media (hover: none) { .glow { display: none; } }
+/* no sideways scrolling: the tilted bands are wider than the screen on purpose */
+html, body { overflow-x: clip; }
+/* chrome scrollbar */
+::-webkit-scrollbar { width: 14px; }
+::-webkit-scrollbar-track { background: #07080b; }
+::-webkit-scrollbar-thumb { border-radius: 99px; border: 3px solid #07080b;
+  background: linear-gradient(180deg, #f7f9fc, #8f98a8 45%, #3c424e 55%, #c4cad6); }
+::-webkit-scrollbar-thumb:hover { background: linear-gradient(180deg, #fff, #c4cad6); }
+@supports not selector(::-webkit-scrollbar) { html { scrollbar-color: #8f98a8 #07080b; } }
