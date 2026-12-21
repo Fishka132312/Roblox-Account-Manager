@@ -18,7 +18,7 @@ const MARQUEE = ["Presets", "Anti-AFK", "Macro recorder", "Monitor tab", "Discor
 /** Eases --x/--y toward the mouse, one update per frame, and stops once settled. */
 function useLight(fx: boolean) {
   useEffect(() => {
-    if (!matchMedia("(hover: hover) and (pointer: fine)").matches || !fx) return;
+    if (!fx) return;
     const s = document.documentElement.style;
     let x = 0.35, y = 0.3, gx = x, gy = y, raf = 0;
     const tick = () => {
@@ -153,13 +153,12 @@ function Band({ reverse }: { reverse?: boolean }) {
 }
 
 export default function App() {
+  // on by default; only the Effects button turns motion off
   const [fx, setFx] = useState(() => {
-    let saved: string | null = null;
-    try { saved = localStorage.getItem("fx"); } catch { /* storage blocked */ }
-    return saved ? saved === "on" : !matchMedia("(prefers-reduced-motion: reduce)").matches;
+    try { return localStorage.getItem("effects") !== "off"; } catch { return true; }
   });
   useEffect(() => { document.documentElement.classList.toggle("calm", !fx); }, [fx]);
-  const toggle = () => { setFx(!fx); try { localStorage.setItem("fx", fx ? "off" : "on"); } catch { /* storage blocked */ } };
+  const toggle = () => { setFx(!fx); try { localStorage.setItem("effects", fx ? "off" : "on"); } catch { /* storage blocked */ } };
   useLight(fx);
   const [version, setVersion] = useState("");
   useEffect(() => {
