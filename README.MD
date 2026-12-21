@@ -49,9 +49,9 @@ Account Manager is a free Roblox account manager and multi-instance launcher for
 
 1. Click **Download** above to get `AccountManager.zip`.
 2. Extract the zip anywhere, for example to your Desktop.
-3. Run `AccountManager.exe`.
+3. Open the `AccountManager` folder and run `AccountManager.exe`.
 
-Your accounts and settings are stored in the `RobloxMultiData` folder that is created next to the exe. Keep the exe in its own folder.
+Your accounts and settings are stored in the `RobloxMultiData` folder that is created next to the exe. Keep the exe in that folder.
 
 **From source** (needs Python 3.10+ on Windows):
 
@@ -91,7 +91,7 @@ pip install -r requirements.txt pyinstaller
 python build_release.py 1.0.0 "First release"
 ```
 
-This builds the exe, packs it into `installer/AccountManager.zip` and updates `installer/updater.json`.
+This builds the exe, copies it to `installer/AccountManager.exe` and updates `installer/updater.json`. After you push, GitHub Actions packs the exe into `installer/AccountManager.zip`.
 
 ## License
 
