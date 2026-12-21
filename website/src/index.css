@@ -11,7 +11,6 @@ body { color: #e6e9f0; @apply font-sans antialiased; }
 .metal { background: linear-gradient(180deg, #f7f9fc 0%, #c4cad6 30%, #5d6573 47%, #11141a 52%, #8f98a8 58%, #eef2f8 76%, #3c424e 100%); }
 .chrome-text {
   background:
-    radial-gradient(circle at var(--x) var(--y), #fffd, transparent 38%),
     linear-gradient(180deg, #f7f9fc 0%, #c4cad6 30%, #5d6573 49%, #11141a 53%, #8f98a8 58%, #eef2f8 76%, #3c424e 100%);
   -webkit-background-clip: text; background-clip: text; color: transparent;
 }
@@ -20,33 +19,25 @@ body { color: #e6e9f0; @apply font-sans antialiased; }
 .btn-line { border: 1px solid #8f98a8; }
 .orb {
   background:
-    radial-gradient(circle at var(--x) var(--y), #fff 0, #fff9 6%, transparent 28%),
+    radial-gradient(circle at 35% 30%, #fff 0, #fff9 6%, transparent 28%),
     radial-gradient(ellipse 90% 12% at 50% 54%, #07080bee, transparent 70%),
     radial-gradient(circle at 50% 115%, #eef2f8, #8f98a8 30%, transparent 55%),
     radial-gradient(circle at 40% 25%, #f7f9fc, #c4cad6 22%, #5d6573 48%, #11141a 72%, #3c424e);
   box-shadow: 0 40px 90px #000a;
-  transform: perspective(700px) rotateX(calc(var(--ty) * -7deg)) rotateY(calc(var(--tx) * 9deg));
 }
 .ring { border: 1px solid #c4cad655; border-top-color: #fff; animation: spin 18s linear infinite; }
 .marquee { animation: slide 40s linear infinite; }
 @keyframes spin { from { transform: rotateX(68deg) rotate(0) } to { transform: rotateX(68deg) rotate(360deg) } }
 @keyframes slide { to { transform: translateX(-50%) } }
-html.calm { scroll-behavior: auto; }
-.calm *, .calm *::before, .calm *::after { animation: none !important; transition: none !important; }
-.calm .ring { transform: rotateX(68deg); }
 .float { animation: float 7s ease-in-out infinite alternate; }
-.shine { position: relative; overflow: hidden; transition: scale .2s; }
-.shine:hover { scale: 1.06; }
+.shine { position: relative; overflow: hidden; transition: scale .5s ease; }
+.shine:hover { scale: 1.03; }
 .shine::after { content: ""; position: absolute; inset: 0; background: linear-gradient(110deg, transparent 35%, #fff 50%, transparent 65%); translate: -110% 0; animation: shine 3.5s infinite; }
-.row { transition: background-color .3s, color .3s; }
+.row { transition: background-color .6s, color .6s; }
 @media (hover: hover) { .row:hover { background: #e6e9f0; color: #07080b; } }
 @keyframes float { from { translate: 0 -3% } to { translate: 0 3% } }
 @keyframes shine { 40%, 100% { translate: 110% 0 } }
 /* mouse parallax: --d sets how far a layer travels */
-.depth { transform: perspective(1200px) rotateY(calc(var(--tx) * 8deg)) rotateX(calc(var(--ty) * -8deg)) translate3d(calc(var(--tx) * var(--d, 70px)), calc(var(--ty) * var(--d, 70px)), 0); }
-.blob { position: absolute; width: 36rem; height: 36rem; border-radius: 50%; opacity: .35; filter: blur(110px);
+.depth { will-change: transform; transform: perspective(1200px) rotateY(calc(var(--tx) * 3deg)) rotateX(calc(var(--ty) * -3deg)) translate3d(calc(var(--tx) * var(--d, 24px)), calc(var(--ty) * var(--d, 24px)), 0); }
+.blob { position: absolute; width: 36rem; height: 36rem; border-radius: 50%; opacity: .35; will-change: translate; mask: radial-gradient(closest-side, #000, transparent);
   translate: calc(var(--tx) * var(--d)) calc(var(--ty) * var(--d)); }
-.glow { position: fixed; pointer-events: none; z-index: 30; width: 30rem; height: 30rem; margin: -15rem; border-radius: 50%;
-  left: calc((var(--tx) + .5) * 100vw); top: calc((var(--ty) + .5) * 100vh);
-  background: radial-gradient(closest-side, #9fc0ff22, transparent); }
-@media (hover: none) { .glow { display: none; } }
