@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useRef } from "react";
-import { motion, MotionConfig, useScroll, useSpring } from "framer-motion";
+import { AnimatePresence, motion, MotionConfig, useScroll, useSpring } from "framer-motion";
 
 const REPO = "Fishka132312/Roblox-Account-Manager";
 const RAW = `https://raw.githubusercontent.com/${REPO}/main/installer`;
@@ -88,9 +88,40 @@ function Tilt({ children, grow, onActive }: { children: React.ReactNode; grow: n
 // fixed lean of each card: x px, y px, degrees
 const LEAN = [[-6, -4, -4], [0, -8, 3], [8, -2, 4], [-8, 6, 3], [2, 8, -3], [8, 4, -4]];
 
+declare const __ALTS__: string[]; // file names in public/alts, listed at build time
+const onScreen = new Set<string>(); // videos in use, so two cards never show the same one
+
+/** Takes a random video that no card is showing, or "" if there is none. */
+function take() {
+  const free = __ALTS__.filter(f => !onScreen.has(f));
+  const file = free[Math.floor(Math.random() * free.length)] ?? "";
+  if (file) onScreen.add(file);
+  return file;
+}
+
+/** One video. It asks for the next one 2 seconds before its end and fades out. */
+function Clip({ file, next }: { file: string; next: (from: string) => void }) {
+  const [ready, setReady] = useState(false);
+  useEffect(() => () => { onScreen.delete(file); }, [file]); // free again once it has faded out
+  return (
+    <motion.video src={`alts/${encodeURIComponent(file)}`} autoPlay muted playsInline preload="auto"
+      initial={{ opacity: 0 }} animate={{ opacity: ready ? 1 : 0 }} exit={{ opacity: 0 }} transition={{ duration: 2, ease: "linear" }}
+      onLoadedData={() => setReady(true)}
+      onTimeUpdate={e => { const v = e.currentTarget; if (v.currentTime > 1 && v.duration - v.currentTime <= 2) next(file); }}
+      // nothing else was free: play this one again
+      onEnded={e => { e.currentTarget.currentTime = 0; e.currentTarget.play().catch(() => {}); }}
+      className="absolute inset-0 size-full object-cover" />
+  );
+}
+
 function Win({ i }: { i: number }) {
-  const [video, setVideo] = useState(false);
-  const src = `alts/${i + 1}.mp4`;
+  const [file, setFile] = useState(take);
+  const current = useRef(file);
+  const next = (from: string) => {
+    if (from !== current.current) return; // an old clip that is still fading out
+    const found = take();
+    if (found) { current.current = found; setFile(found); }
+  };
   return (
     <motion.div {...rise} className="relative hover:z-20 focus-within:z-20">
       <div style={{ translate: `${LEAN[i][0]}px ${LEAN[i][1]}px`, rotate: `${LEAN[i][2]}deg` }}>
@@ -99,8 +130,7 @@ function Win({ i }: { i: number }) {
           <span className="metal flex h-5 w-full shrink-0 items-center justify-end gap-1 px-2 sm:h-7">{[0, 1, 2].map(k => <span key={k} className="size-1.5 rounded-full bg-black/70" />)}</span>
           <span className="relative grid w-full flex-1 place-items-center overflow-hidden">
             <span className="chrome-text font-display text-2xl uppercase sm:text-5xl">Alt {i + 1}</span>
-            <video autoPlay src={`${src}#t=0.1`} muted loop playsInline preload="metadata" onLoadedMetadata={() => setVideo(true)}
-              className={`absolute inset-0 size-full object-cover ${video ? "" : "opacity-0"}`} />
+            <AnimatePresence>{file && <Clip key={file} file={file} next={next} />}</AnimatePresence>
           </span>
         </div>
       </Tilt>
@@ -177,7 +207,7 @@ function Feature({ title, text, items }: { title: string; text: string; items: [
         <ul className="grid gap-4 px-4 py-8 sm:grid-cols-2 sm:px-10 lg:grid-cols-3">
           {items.map(([name, what]) => (
             <li key={name} className="rounded-xl border border-white/20 bg-white/5 p-5">
-              <strong className="chrome-text font-display text-2xl font-normal uppercase">{name}</strong>
+              <strong className="text-xl font-semibold text-white">{name}</strong>
               <p className="mt-2 text-slate-300">{what}</p>
             </li>
           ))}
@@ -253,10 +283,10 @@ export default function App() {
 
         <div className="py-16"><Band reverse /></div>
 
-        <section id="safety" className="grid scroll-mt-20 gap-px bg-white/15 md:grid-cols-2">
+        <section id="safety" className="fade grid scroll-mt-20 py-24 md:grid-cols-2">
           {[["Your logins", "Cookies, passwords and tokens are encrypted with Windows DPAPI for your Windows user. Never share the RobloxMultiData folder: a cookie is a login."],
             ["Use at your own risk", "Multi-instance, anti-AFK and macros are against Roblox’s rules and can get accounts moderated. This project is not affiliated with Roblox Corporation."]].map(([t, d]) => (
-            <div key={t} className="bg-[#07080b] px-4 py-16 sm:px-10">
+            <div key={t} className="px-4 py-16 sm:px-10">
               <motion.div {...rise}><h2 className="font-display text-4xl uppercase sm:text-6xl">{t}</h2><p className="mt-4 max-w-xl text-lg text-slate-300">{d}</p></motion.div>
             </div>
           ))}
