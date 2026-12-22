@@ -67,9 +67,8 @@ html, body { overflow-x: clip; }
 .lean:hover, .lean:focus-within { translate: 0 0; rotate: 0deg; }
 .link { transition: color .2s; } .link:hover { color: #9fb4ff; }
 .btn { transition: translate .25s, box-shadow .25s; } .btn:hover { translate: 0 -2px; box-shadow: 0 10px 30px #7d8cff40; }
-.pulse { opacity: .35; animation: pulse 2.4s ease-in-out infinite; }
-@keyframes pulse { 50% { opacity: .9; } }
 .gleam { background: linear-gradient(110deg, transparent 40%, #fff 50%, transparent 60%) 150% 0 / 250% 100% no-repeat,
   linear-gradient(180deg, #f7f9fc, #c4cad6 30%, #5d6573 49%, #11141a 53%, #8f98a8 58%, #eef2f8 76%, #3c424e);
   -webkit-background-clip: text; background-clip: text; animation: gleam 8s ease-in-out infinite; }
 @keyframes gleam { 0%, 65% { background-position: 150% 0, 0 0; } 100% { background-position: -50% 0, 0 0; } }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }

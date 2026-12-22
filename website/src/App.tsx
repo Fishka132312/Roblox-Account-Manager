@@ -162,25 +162,17 @@ function Frame({ children }: { children: React.ReactNode }) {
   );
 }
 
-/** Hero visual: your first screenshot, or a simple schematic until it exists. */
+/** Hero visual: the first real screenshot, with its labels in a row right under it. */
 function HeroVisual() {
   const [missing, setMissing] = useState(false);
+  if (missing) return null;
   return (
-    <div className="relative mx-auto mt-16 w-full max-w-4xl">
-      <Tilt grow={1.02}>
-        <Frame>
-          {missing ? (
-            <div aria-hidden className="grid aspect-video grid-cols-[1fr_2.4fr] gap-3 p-4">
-              <div className="space-y-3">{[0, 1, 2, 3].map(k => <div key={k} className="glass h-[18%] rounded-lg" />)}</div>
-              <div className="grid grid-cols-3 gap-3">{[0, 1, 2, 3, 4, 5].map(k => <div key={k} className="glass rounded-lg" />)}</div>
-            </div>
-          ) : <img src="screens/1.png" alt="Account Manager main window" onError={() => setMissing(true)} className="w-full" />}
-        </Frame>
-      </Tilt>
-      {[["Multi-instance", "-left-4 top-1/4"], ["Window grid", "-right-4 top-1/2"], ["Presets", "left-1/4 -bottom-5"]].map(([t, at]) => (
-        <span key={t} aria-hidden className={`glass float pointer-events-none absolute z-30 hidden rounded-full px-5 py-2.5 text-sm sm:block ${at}`}>{t}</span>
-      ))}
-    </div>
+    <figure className="relative mt-16 w-full max-w-5xl">
+      <Tilt grow={1.02}><Frame><img src="screens/1.png" alt="Account Manager main window" onError={() => setMissing(true)} className="block w-full" /></Frame></Tilt>
+      <figcaption className="mt-5 flex flex-wrap justify-center gap-3">
+        {["Multi-instance", "Window grid", "Presets"].map(t => <span key={t} className="glass rounded-full px-5 py-2 text-sm">{t}</span>)}
+      </figcaption>
+    </figure>
   );
 }
 
@@ -202,13 +194,19 @@ function Screens() {
       <div className="mt-12 grid gap-8 md:grid-cols-2">
         {found.map((src, i) => (
           <motion.div key={src} {...rise} className={i ? "" : "md:col-span-2"}>
-            <Tilt grow={1.03}><Frame><img src={src} alt={`Account Manager window ${i + 1}`} className="w-full" /></Frame></Tilt>
+            <Tilt grow={1.03}>
+              <Frame>
+                <img src={src} alt={`Account Manager window ${i + 1}`} className="block w-full" />
+                {i === 0 && (
+                  <ul className="grid gap-4 border-t border-white/10 p-5 sm:grid-cols-3">
+                    {NOTES.map(([t, d]) => <li key={t}><strong>{t}</strong><p className="mt-1 text-sm text-slate-300">{d}</p></li>)}
+                  </ul>
+                )}
+              </Frame>
+            </Tilt>
           </motion.div>
         ))}
       </div>
-      <ul className="mt-16 grid gap-4 sm:grid-cols-3">
-        {NOTES.map(([t, d]) => <li key={t} className="glass rounded-2xl p-5"><strong>{t}</strong><p className="mt-1 text-slate-300">{d}</p></li>)}
-      </ul>
     </section>
   );
 }
@@ -237,17 +235,6 @@ function Band({ reverse }: { reverse?: boolean }) {
 
 const ICONS = ["M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8ZM4 21c1-9 15-9 16 0", "M7 4l13 8-13 8Z", "M3 3h8v8H3ZM13 3h8v8h-8ZM3 13h8v8H3ZM13 13h8v8h-8Z", "M13 2 4 14h7l-1 8 10-13h-7Z"];
 
-/** Schematic of each feature: a list, a queue, a grid, load bars. */
-function Demo({ i }: { i: number }) {
-  return (
-    <div aria-hidden className={`glass mb-4 grid h-28 gap-2 rounded-xl p-3 ${["grid-rows-3", "grid-cols-6 items-center", "grid-cols-4 grid-rows-2", "grid-cols-8 items-end"][i]}`}>
-      {Array.from({ length: [3, 6, 8, 8][i] }, (_, k) => (
-        <span key={k} className="pulse metal rounded" style={{ animationDelay: `${k * 0.2}s`, height: i === 1 ? "2rem" : i === 3 ? `${30 + (k * 37) % 70}%` : undefined }} />
-      ))}
-    </div>
-  );
-}
-
 function Feature({ i, title, text, items, open, toggle }: { i: number; title: string; text: string; items: [string, string][]; open: boolean; toggle: () => void }) {
   return (
     <motion.article {...rise} id={`feature-${i}`} className="glass scroll-mt-24 overflow-hidden rounded-3xl">
@@ -261,7 +248,6 @@ function Feature({ i, title, text, items, open, toggle }: { i: number; title: st
       </h3>
       <motion.div initial={false} animate={{ height: open ? "auto" : 0, opacity: open ? 1 : 0 }} transition={{ duration: 0.5, ease: "easeInOut" }} inert={!open} className="overflow-hidden">
         <div className="px-6 pb-8 sm:px-10">
-          <Demo i={i} />
           <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {items.map(([name, what]) => (
               <li key={name} className="glass rounded-xl p-5"><strong className="text-lg">{name}</strong><p className="mt-2 text-slate-300">{what}</p></li>
@@ -306,11 +292,6 @@ export default function App() {
         <span className="blob -left-40 top-0 bg-[#3b5bdb]" style={{ "--d": "-140px" } as React.CSSProperties} />
         <span className="blob -right-40 top-1/3 bg-[#7048e8]" style={{ "--d": "180px" } as React.CSSProperties} />
         <span className="blob -bottom-60 left-1/3 bg-[#8f98a8]" style={{ "--d": "-220px" } as React.CSSProperties} />
-      </div>
-      <div aria-hidden className="pointer-events-none fixed inset-0 -z-10 overflow-hidden">
-        {[[6, 18, 90], [78, 12, -130], [12, 70, -80], [70, 68, 150], [44, 42, 50]].map(([l, t, d]) => (
-          <span key={l} className="depth metal absolute h-28 w-44 rounded-xl opacity-15 blur-[4px]" style={{ left: `${l}%`, top: `${t}%`, "--d": `${d}px` } as React.CSSProperties} />
-        ))}
       </div>
 
       <div aria-hidden className="glow" />
