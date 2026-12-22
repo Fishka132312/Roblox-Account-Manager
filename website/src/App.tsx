@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useRef } from "react";
-import { AnimatePresence, motion, MotionConfig, useScroll, useSpring } from "framer-motion";
+import { motion, MotionConfig, useScroll, useSpring } from "framer-motion";
 
 const REPO = "Fishka132312/Roblox-Account-Manager";
 const RAW = `https://raw.githubusercontent.com/${REPO}/main/installer`;
@@ -99,43 +99,54 @@ function take() {
   return file;
 }
 
-/** One video. It asks for the next one 2 seconds before its end and fades out. */
-function Clip({ file, next }: { file: string; next: (from: string) => void }) {
-  const [ready, setReady] = useState(false);
-  useEffect(() => () => { onScreen.delete(file); }, [file]); // free again once it has faded out
+type ClipProps = { file: string; hidden: boolean; waiting: boolean; onReady: () => void; onTime: (left: number) => void; onShown: () => void };
+
+/** One video. A waiting one loads invisibly on top, so the switch never shows an empty card. */
+function Clip({ file, hidden, waiting, onReady, onTime, onShown }: ClipProps) {
+  const video = useRef<HTMLVideoElement>(null);
+  useEffect(() => () => { onScreen.delete(file); }, [file]);
+  useEffect(() => { if (!hidden) video.current?.play().catch(() => {}); }, [hidden]);
   return (
-    <motion.video src={`alts/${encodeURIComponent(file)}`} autoPlay muted playsInline preload="auto"
-      initial={{ opacity: 0 }} animate={{ opacity: ready ? 1 : 0 }} exit={{ opacity: 0 }} transition={{ duration: 2, ease: "linear" }}
-      onLoadedData={() => setReady(true)}
-      onTimeUpdate={e => { const v = e.currentTarget; if (v.currentTime > 1 && v.duration - v.currentTime <= 2) next(file); }}
-      // nothing else was free: play this one again
-      onEnded={e => { e.currentTarget.currentTime = 0; e.currentTarget.play().catch(() => {}); }}
-      className="absolute inset-0 size-full object-cover" />
+    <video ref={video} src={`alts/${encodeURIComponent(file)}`} muted playsInline preload="auto"
+      onCanPlay={onReady}
+      onTimeUpdate={e => { const v = e.currentTarget; if (!waiting && v.currentTime > 0.5) onTime(v.duration - v.currentTime); }}
+      onEnded={e => { if (!waiting) e.currentTarget.play().catch(() => {}); }}
+      onTransitionEnd={onShown}
+      style={{ opacity: hidden ? 0 : 1 }}
+      className="absolute inset-0 size-full object-cover transition-opacity duration-[2000ms] ease-linear" />
   );
 }
 
 function Win({ i }: { i: number }) {
-  const [file, setFile] = useState(take);
-  const current = useRef(file);
-  const next = (from: string) => {
-    if (from !== current.current) return; // an old clip that is still fading out
-    const found = take();
-    if (found) { current.current = found; setFile(found); }
+  // clips[0] is playing, clips[1] is the next one
+  const [clips, setClips] = useState(() => [take()].filter(Boolean));
+  const [fading, setFading] = useState(false);
+  const ready = useRef("");
+  const onTime = (left: number) => {
+    if (left <= 6 && clips.length === 1) {
+      const found = take();
+      if (found) setClips([clips[0], found]); // start loading it early
+    }
+    if (left <= 2 && clips[1] && ready.current === clips[1]) setFading(true);
   };
+  const finish = () => { if (fading) { setClips(c => c.slice(1)); setFading(false); } };
   return (
-    <motion.div {...rise} className="relative hover:z-20 focus-within:z-20">
+    <div className="relative hover:z-20 focus-within:z-20">
       <div style={{ translate: `${LEAN[i][0]}px ${LEAN[i][1]}px`, rotate: `${LEAN[i][2]}deg` }}>
       <Tilt grow={1.1}>
         <div className="flex aspect-video w-full flex-col overflow-hidden rounded-lg border border-white/25 bg-[#10131b] shadow-2xl">
           <span className="metal flex h-5 w-full shrink-0 items-center justify-end gap-1 px-2 sm:h-7">{[0, 1, 2].map(k => <span key={k} className="size-1.5 rounded-full bg-black/70" />)}</span>
           <span className="relative grid w-full flex-1 place-items-center overflow-hidden">
-            <span className="chrome-text font-display text-2xl uppercase sm:text-5xl">Alt {i + 1}</span>
-            <AnimatePresence>{file && <Clip key={file} file={file} next={next} />}</AnimatePresence>
+            {!clips.length && <span className="chrome-text font-display text-2xl uppercase sm:text-5xl">Alt {i + 1}</span>}
+            {clips.map((file, n) => (
+              <Clip key={file} file={file} waiting={n === 1} hidden={n === 1 && !fading}
+                onReady={() => { ready.current = file; }} onTime={onTime} onShown={n === 1 ? finish : () => {}} />
+            ))}
           </span>
         </div>
       </Tilt>
       </div>
-    </motion.div>
+    </div>
   );
 }
 
