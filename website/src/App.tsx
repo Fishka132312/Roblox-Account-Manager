@@ -7,11 +7,35 @@ const RAW = `https://raw.githubusercontent.com/${REPO}/main/installer`;
 const DOWNLOAD = `${RAW}/AccountManager.zip`;
 const SOURCE = `https://github.com/${REPO}`;
 
-const FEATURES = [
-  ["Accounts", "Log in through the built-in browser or add a cookie. Groups, avatars and live status."],
-  ["Launching", "Start many accounts into a game, a private server or after a player, with a delay between them."],
-  ["Window layouts", "Arrange Roblox windows in a grid across your monitors and save the setup as a preset."],
-  ["Performance", "FPS cap, RAM cleaner, CPU priority and a low-load mode for AFK farming."],
+// title, short text, then [function, what it does]
+const FEATURES: [string, string, [string, string][]][] = [
+  ["Accounts", "Log in through the built-in browser or add a cookie. Groups, avatars and live status.", [
+    ["Two ways to add", "Log in in the built-in browser or paste a cookie."],
+    ["Groups and search", "Sort accounts into groups and find the one you need quickly."],
+    ["Live status", "See who is online and who is in a game."],
+    ["Login check", "Checks all saved logins when the app starts, so you know which ones stopped working."],
+    ["Cookie refresh", "Can refresh an account’s cookie before launching it."],
+  ]],
+  ["Launching", "Start many accounts into a game, a private server or after a player, with a delay between them.", [
+    ["Join anywhere", "A game, a specific server by Job ID, a private server, or follow a player."],
+    ["Game and server search", "Find a game by name and pick a server from the list."],
+    ["Launch delay", "Accounts start one after another with the pause you set."],
+    ["Auto-relaunch", "Starts a client again if it closes."],
+    ["Presets", "Save a set of accounts and launch them together, even when the app starts."],
+  ]],
+  ["Window layouts", "Arrange Roblox windows in a grid across your monitors and save the setup as a preset.", [
+    ["Grid", "Choose the monitor, columns, gaps and margins, or set a custom window size."],
+    ["Borderless", "Removes window borders to save screen space."],
+    ["Small windows", "Makes windows smaller than Roblox’s usual minimum."],
+    ["Keep in place", "Holds windows where the layout put them."],
+  ]],
+  ["Performance", "FPS cap, RAM cleaner, CPU priority and a low-load mode for AFK farming.", [
+    ["Efficiency mode", "Lowers how much of your PC the Roblox clients use."],
+    ["RAM cleaner", "Frees memory with one click or automatically when usage is high."],
+    ["CPU priority", "Set it for running clients or apply it after every launch."],
+    ["Graphics and FPS", "FPS cap, lower graphics and custom FastFlags with import and export."],
+    ["Minimal load", "Makes all clients as light as possible for AFK farming."],
+  ]],
 ];
 const MARQUEE = ["Presets", "Anti-AFK", "Macro recorder", "Monitor tab", "Discord webhook", "System tray", "FastFlags"];
 
@@ -137,6 +161,32 @@ function Band({ reverse }: { reverse?: boolean }) {
   );
 }
 
+/** A feature row that opens on click and lists what is inside. */
+function Feature({ title, text, items }: { title: string; text: string; items: [string, string][] }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <motion.article {...rise} className="border-t border-white/15">
+      <h3>
+        <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="row grid w-full cursor-pointer items-center gap-4 px-4 py-12 text-left sm:px-10 md:grid-cols-[1.4fr_1fr_auto] md:py-20">
+          <span className="font-display text-[13vw] uppercase leading-none md:text-[7vw]">{title}</span>
+          <span className="max-w-lg text-lg md:text-2xl">{text}</span>
+          <span aria-hidden className={`justify-self-end text-5xl font-light transition-transform duration-500 ${open ? "rotate-45" : ""}`}>+</span>
+        </button>
+      </h3>
+      <motion.div initial={false} animate={{ height: open ? "auto" : 0, opacity: open ? 1 : 0 }} transition={{ duration: 0.5, ease: "easeInOut" }} inert={!open} className="overflow-hidden">
+        <ul className="grid gap-4 px-4 py-8 sm:grid-cols-2 sm:px-10 lg:grid-cols-3">
+          {items.map(([name, what]) => (
+            <li key={name} className="rounded-xl border border-white/20 bg-white/5 p-5">
+              <strong className="chrome-text font-display text-2xl font-normal uppercase">{name}</strong>
+              <p className="mt-2 text-slate-300">{what}</p>
+            </li>
+          ))}
+        </ul>
+      </motion.div>
+    </motion.article>
+  );
+}
+
 export default function App() {
   useLight();
   const [version, setVersion] = useState("");
@@ -198,12 +248,7 @@ export default function App() {
         <Screens />
 
         <section id="features" className="scroll-mt-20">
-          {FEATURES.map(([t, d]) => (
-            <motion.article key={t} {...rise} className="row grid items-center gap-4 border-t border-white/15 px-4 py-12 sm:px-10 md:grid-cols-[1.4fr_1fr] md:py-20">
-              <h3 className="font-display text-[13vw] uppercase leading-none md:text-[7vw]">{t}</h3>
-              <p className="max-w-lg text-lg md:text-2xl">{d}</p>
-            </motion.article>
-          ))}
+          {FEATURES.map(([title, text, items]) => <Feature key={title} title={title} text={text} items={items} />)}
         </section>
 
         <div className="py-16"><Band reverse /></div>
