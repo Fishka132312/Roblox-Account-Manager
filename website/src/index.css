@@ -60,3 +60,16 @@ html, body { overflow-x: clip; }
   outline: 1px solid transparent; box-shadow: 0 0 24px #c4cad655;
   mask-image: linear-gradient(90deg, transparent, #000 14%, #000 86%, transparent); }
 .fade { background: linear-gradient(180deg, transparent, #07080b 30%, #07080b 70%, transparent); }
+/* premium surfaces */
+.glass { border: 1px solid #ffffff1c; background: linear-gradient(160deg, #ffffff12, #ffffff05); box-shadow: inset 0 1px #ffffff14, 0 20px 50px #0007; }
+.frame { background-color: #0d1018; box-shadow: 0 0 0 1px #9fb4ff22, 0 0 60px #5b6cff2b, 0 40px 80px #000b; }
+.lean { translate: var(--t); rotate: var(--r); transition: translate .5s, rotate .5s; }
+.lean:hover, .lean:focus-within { translate: 0 0; rotate: 0deg; }
+.link { transition: color .2s; } .link:hover { color: #9fb4ff; }
+.btn { transition: translate .25s, box-shadow .25s; } .btn:hover { translate: 0 -2px; box-shadow: 0 10px 30px #7d8cff40; }
+.pulse { opacity: .35; animation: pulse 2.4s ease-in-out infinite; }
+@keyframes pulse { 50% { opacity: .9; } }
+.gleam { background: linear-gradient(110deg, transparent 40%, #fff 50%, transparent 60%) 150% 0 / 250% 100% no-repeat,
+  linear-gradient(180deg, #f7f9fc, #c4cad6 30%, #5d6573 49%, #11141a 53%, #8f98a8 58%, #eef2f8 76%, #3c424e);
+  -webkit-background-clip: text; background-clip: text; animation: gleam 8s ease-in-out infinite; }
+@keyframes gleam { 0%, 65% { background-position: 150% 0, 0 0; } 100% { background-position: -50% 0, 0 0; } }
