@@ -240,7 +240,7 @@ export default function App() {
     <MotionConfig reducedMotion="never">
       <motion.div aria-hidden style={{ scaleX: scrollYProgress }} className="metal fixed inset-x-0 top-0 z-50 h-1 origin-left" />
       <header className="fixed inset-x-0 top-0 z-40 flex items-center justify-between gap-4 bg-[#07080b]/90 px-4 py-4 sm:px-10">
-        <a href="#top" className="flex items-center gap-2 font-semibold"><span className="orb size-6 shrink-0 rounded-full" />Account Manager</a>
+        <a href="#top" className="flex items-center gap-2 font-semibold"><img src="https://github.com/Fishka132312/Roblox-Account-Manager/blob/main/icon.ico?raw=true" alt="" className="size-7 shrink-0" />Account Manager</a>
         <nav className="flex items-center gap-6 text-sm">
           <a className="hidden sm:block" href="#features">Features</a>
           <a className="hidden sm:block" href="#safety">Safety</a>
