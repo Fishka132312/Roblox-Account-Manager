@@ -16,12 +16,13 @@ from types import SimpleNamespace
 from concurrent.futures import ThreadPoolExecutor
 
 from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QBrush, QColor, QCursor, QFont, QIcon, QImage, QPainter, QPainterPath, QPen, QPixmap
-from PySide6.QtWidgets import (QAbstractSpinBox, QAbstractItemView, QApplication, QComboBox, QDialog, QDialogButtonBox, QFormLayout,
+from PySide6.QtGui import QLinearGradient, QRadialGradient, QBrush, QColor, QCursor, QFont, QIcon, QImage, QPainter, QPainterPath, QPen, QPixmap
+from PySide6.QtWidgets import (QAbstractButton, QBoxLayout, QSlider,
+                               QAbstractSpinBox, QAbstractItemView, QApplication, QComboBox, QDialog, QDialogButtonBox, QFormLayout,
                                QHBoxLayout, QInputDialog, QLayout, QLineEdit, QListWidget, QListWidgetItem, QMessageBox, QTabBar,
                                QPlainTextEdit, QProgressBar, QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
                                QLabel, QSplitter, QFileDialog, QFrame, QGridLayout, QSizePolicy, QRadioButton, QScrollArea, QStyledItemDelegate,
-                               QCheckBox, QColorDialog, QMenu, QStyle, QSystemTrayIcon, QSpinBox, QTabWidget, QButtonGroup)
+                               QCheckBox, QColorDialog, QMenu, QStyle, QSystemTrayIcon, QSpinBox, QTabWidget, QButtonGroup, QToolButton, QScrollBar, QHeaderView)
 
 import ctypes
 from ctypes import wintypes
@@ -72,7 +73,7 @@ ACCOUNTS_FILE = os.path.join(APP_DIR, "accounts.json")
 LOGIN_LOG = os.path.join(APP_DIR, "login_error.log")
 
 
-APP_VERSION = "1.1.1"    # raised by build_release.py
+APP_VERSION = "1.1.2"    # raised by build_release.py
 
 
 SETTINGS_FILE = os.path.join(APP_DIR, "settings.json")
@@ -637,7 +638,7 @@ def collect_stats():
 
 
 # ---------------------------------------------------------------- live window preview (Monitor tab)
-MON_PREV_W, MON_PREV_H = 348, 110   # preview area inside a monitor card
+MON_PREV_W, MON_PREV_H = 560, 315   # preview area inside a monitor card
 
 
 MON_HIST = 90                       # samples kept for the sparklines (2 s each)
@@ -795,7 +796,7 @@ def capture_window(hwnd, max_w=MON_PREV_W, max_h=MON_PREV_H):
 # ---------------------------------------------------------------- window layout engine (Layout tab)
 LAYOUT_DEFAULTS = {
     "monitor": 0, "cols": 0, "gap": 0, "margin": 0,
-    "size_mode": "fit", "w": 640, "h": 360,
+    "size_mode": "fit", "w": 640, "h": 360, "snap_size": True,
     "stretch_last": True, "borderless": True, "bypass_min": True, "full_monitor": False,
     "auto_capture": False, "wait_ms": 1500, "hotkeys": False, "live_apply": True, "keep_layout": True, "hide_covered": False,
 }
@@ -933,6 +934,19 @@ def auto_cols(n, aw, ah, gap):
     return best
 
 
+def custom_grid(aw, ah, cfg):
+    # -> (cols, rows, w, h) for the custom size; snapping resizes cells so the grid has no leftover space
+    w, h, gap = max(1, cfg["w"]), max(1, cfg["h"]), cfg["gap"]
+    snap = cfg.get("snap_size", True)
+    extra = 0.5 if snap else 0.0
+    cols = cfg["cols"] or max(1, int((aw + gap) / float(w + gap) + extra))
+    rows = max(1, int((ah + gap) / float(h + gap) + extra))
+    if snap:
+        w = max(1, (aw - gap * (cols - 1)) / float(cols))
+        h = max(1, (ah - gap * (rows - 1)) / float(rows))
+    return cols, rows, w, h
+
+
 def compute_layout(n, area, cfg):
     # -> [(x, y, w, h)] for n windows inside area = (l, t, r, b)
     if n <= 0:
@@ -943,8 +957,7 @@ def compute_layout(n, area, cfg):
     aw, ah = max(1, r - l), max(1, b - t)
     custom = cfg["size_mode"] == "custom"
     if custom:
-        w, h = max(1, cfg["w"]), max(1, cfg["h"])
-        cols = cfg["cols"] or max(1, (aw + gap) // (w + gap))
+        cols, _rows, w, h = custom_grid(aw, ah, cfg)
     else:
         cols = cfg["cols"] or auto_cols(n, aw, ah, gap)
     cols = max(1, min(cols, n))
@@ -3136,9 +3149,7 @@ def lay_grid_rects(self):
         aw, ah = max(1, r - l), max(1, b - t)
         n = len(self.lay_acts)
         if cfg["size_mode"] == "custom":
-            w, h = max(1, cfg["w"]), max(1, cfg["h"])
-            cols = cfg["cols"] or max(1, (aw + gap) // (w + gap))
-            rows = max(1, (ah + gap) // (h + gap))
+            cols, rows, w, h = custom_grid(aw, ah, cfg)
         else:
             cols = cfg["cols"] or (auto_cols(n, aw, ah, gap) if n else 2)
             cols = max(1, min(cols, n) if n else cols)
@@ -3281,9 +3292,7 @@ def pick_free_cells(area, cfg, busy, count):
     l, t, r, b = area
     m, gap = cfg["margin"], cfg["gap"]
     aw, ah = max(1, r - l - 2 * m), max(1, b - t - 2 * m)
-    w, h = max(1, cfg["w"]), max(1, cfg["h"])
-    cols = cfg["cols"] or max(1, (aw + gap) // (w + gap))
-    rows = max(1, (ah + gap) // (h + gap))
+    cols, rows, _w, _h = custom_grid(aw, ah, cfg)
     cells = compute_layout(cols * rows, area, cfg)
     busy, out = list(busy), []
     for _ in range(count):
@@ -3344,6 +3353,7 @@ QPushButton#accent {
     color: #FFFFFF; font-weight: 600;
 }
 QPushButton#accent:hover { background: #805BE6; border-color: #A18AF2; }
+QPushButton#accent:disabled { color: #8f88a8; background: #2b2640; border-color: #3a3258; }
 QPushButton#accent:pressed { background: #5D39BE; }
 QPushButton#danger {
     background: #2A1B24; border: 1px solid #57303D; color: #F28A9A;
@@ -3376,7 +3386,15 @@ QComboBox QAbstractItemView {
     background: #171C27; color: #E8EAF2; border: 1px solid #343C4D;
     selection-background-color: #49347B; outline: 0; padding: 4px;
 }
-QSpinBox { padding-right: 20px; }
+QSpinBox { padding-right: 9px; }
+QSpinBox#joined { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+QToolButton#unit {
+    background: #1B202B; color: #A7AFC0; border: 1px solid #2A3140; border-left: none;
+    border-radius: 0; border-top-right-radius: 9px; border-bottom-right-radius: 9px;
+    padding: 0; min-height: 34px;
+}
+QToolButton#unit:hover { background: #242B39; color: #F4F4F8; }
+QToolButton#unit::menu-indicator { image: none; width: 0; }
 QSpinBox::up-button, QSpinBox::down-button {
     subcontrol-origin: border; width: 18px; border: none; background: #202633;
 }
@@ -3399,13 +3417,7 @@ QCheckBox::indicator:hover, QRadioButton::indicator:hover { border-color: #A78BF
 QCheckBox:disabled, QRadioButton:disabled { color: #596174; }
 
 /* Main surfaces and cards */
-QFrame#panel {
-    background: #11151E; border: 1px solid #252C39; border-radius: 16px;
-}
-QFrame#statcard, QFrame#card, QFrame#tile {
-    background: #171D28; border: 1px solid #293242; border-radius: 13px;
-}
-QFrame#statcard:hover, QFrame#card:hover { border-color: #3D3659; }
+QFrame#panel, QFrame#statcard, QFrame#card, QFrame#tile { background: transparent; border: 1px solid transparent; }
 QFrame#statcard QLabel, QFrame#tile QLabel { background: transparent; border: none; }
 QFrame#statcard QLabel#chip {
     background: #29213F; border: 1px solid #49366F; border-radius: 10px;
@@ -3449,6 +3461,12 @@ QTabBar::tab:selected {
 }
 QTabBar::tab:disabled { color: #596174; }
 QTabBar QToolButton { background: #171D28; color: #DDE1EA; border: 1px solid #293242; }
+QToolButton#navtab { background: transparent; color: #9299A8; border: 1px solid transparent; border-radius: 8px; padding: 0px 13px; }
+QToolButton#navtab:hover { background: #1A202B; color: #F1F1F5; }
+QToolButton#navtab:checked { color: #F0EAFE; background: #211B31; border: 1px solid #3B3054; }
+QToolButton#navarrow { padding: 0px; }
+QToolButton#logtoggle { background: transparent; border: none; color: #8a91a6; padding: 2px 0px; }
+QToolButton#logtoggle:hover { color: #F1F1F5; }
 
 /* Tables, menus, progress */
 QTableWidget { background: #151A24; border: 1px solid #293242; border-radius: 10px; gridline-color: #252D3B; }
@@ -3474,6 +3492,10 @@ QDialog, QScrollArea, QScrollArea > QWidget > QWidget, QTabWidget > QStackedWidg
     background: #11151E;
 }
 QWidget#panel QLineEdit, QWidget#panel QComboBox, QWidget#panel QSpinBox { background: #10141D; }
+/* The editor inside a spin box must not inherit the QLineEdit frame and padding */
+QSpinBox QLineEdit, QSpinBox QLineEdit:hover, QSpinBox QLineEdit:focus, QWidget#panel QSpinBox QLineEdit {
+    background: transparent; border: none; border-radius: 0; padding: 0; margin: 0; min-height: 0;
+}
 QWidget#panel QPlainTextEdit#log {
     background: #090C12; color: #DCE1EC; font: 9pt "Consolas";
     border: 1px solid #252C39; border-radius: 12px; padding: 10px;
@@ -3494,6 +3516,7 @@ QSplitter::handle:hover { background: #29213F; }
 """
 
 @functools.lru_cache(maxsize=None)
+@functools.lru_cache(maxsize=None)
 def check_mark():
     # white tick drawn once into a temp file: a style sheet can only take an image from a path
     path = os.path.join(tempfile.gettempdir(), "am_check.png")
@@ -3509,6 +3532,7 @@ def check_mark():
 
 
 @functools.lru_cache(maxsize=None)
+@functools.lru_cache(maxsize=None)
 def arrow_mark(up=False):
     path = os.path.join(tempfile.gettempdir(), "am_arrow_up.png" if up else "am_arrow.png")
     img = QImage(10, 10, QImage.Format_ARGB32)
@@ -3521,6 +3545,22 @@ def arrow_mark(up=False):
     p.end()
     img.save(path)
     return path.replace("\\", "/")
+
+
+# Neutral colors of controls and cards, with the share of the accent mixed into each
+TINTS = {
+    # fields, dropdowns, checkboxes
+    "#10141D": .10, "#121722": .14, "#111722": .14, "#2A3140": .38, "#414B60": .60, "#4A5365": .60,
+    "#171C27": .12, "#343C4D": .40,
+    # buttons
+    "#1B202B": .18, "#242B39": .28, "#151923": .10, "#2B3240": .42, "#222834": .18, "#202633": .22,
+    "#202735": .24, "#2b2640": .18, "#3a3258": .30,
+    # badges and the round "i"
+    "#596176": .65, "#A7AFC0": .45,
+    # panels, cards, lists, tables, menus, tabs, scrollbars
+    "#11151E": .05, "#252C39": .22, "#171D28": .09, "#293242": .28, "#151A24": .08, "#1B2230": .14,
+    "#252D3B": .22, "#1A202B": .16, "#090C12": .05, "#343D4D": .45, "#515D72": .65,
+}
 
 
 def theme(a):
@@ -3551,7 +3591,230 @@ def theme(a):
                      ("#B49AFF", mix(a, "#ffffff", 0.28)),
                      ("#5b8cff", a)):
         s = s.replace(old, new)
+    s += glass_sheet(a)
+    for old, amount in TINTS.items():
+        s = s.replace(old, mix(old, a, amount))
     return s
+
+
+# name, title, accent, wallpaper gradient (dark, mid, light)
+THEMES = [
+    ("midnight", "Midnight", "#8b5cf6", ("#04021a", "#260a80", "#5a16e8")),
+    ("sunset", "Sunset", "#f0703c", ("#3a0f1f", "#b8392f", "#f79a4b")),
+    ("forest", "Forest", "#2fbf71", ("#06201a", "#0f6b45", "#46c27a")),
+    ("ocean", "Ocean", "#22a7f0", ("#041a38", "#0a5bb5", "#2bc4f0")),
+    ("purple", "Purple Dream", "#a855f7", ("#1b0a33", "#6a1fb0", "#c26bf2")),
+    ("neon", "Neon", "#f0435f", ("#161a4a", "#c22650", "#2f7df0")),
+    ("mono", "Monochrome", "#9aa0ad", ("#0c0d10", "#3b3e46", "#a3a7b0")),
+]
+LOOK_DEFAULTS = {"theme": "", "background": "theme", "image": "", "dim": 0, "glass": 72, "intensity": 100}
+
+
+def load_look():
+    data = load_settings()
+    look = dict(LOOK_DEFAULTS, **(data.get("look") or {}))
+    look["base"] = str(data.get("accent") or THEMES[0][2])
+    if not look["theme"]:
+        look["theme"] = "midnight" if look["base"].lower() == THEMES[0][2] else "custom"
+    return look
+
+
+def shade_accent(color, intensity):
+    # intensity 100 keeps the picked color, lower values fade it towards gray
+    c = QColor(color)
+    gray = QColor(c.lightness(), c.lightness(), c.lightness()).name()
+    return mix(gray, c.name(), max(0, min(100, intensity)) / 100)
+
+
+def glass_sheet(accent):
+    a = round(LOOK.get("glass", 72) * 2.55)
+    field = min(255, a + 30)
+
+    def rgb(color):
+        return "%d,%d,%d" % _rgb(mix(color, accent, TINTS[color]))
+
+    return """
+QWidget#root QScrollArea, QWidget#root QScrollArea > QWidget > QWidget,
+QWidget#root QTabWidget > QStackedWidget > QWidget { background: transparent; }
+QPushButton { background: rgba(%(button)s,%(f)d); }
+QLineEdit, QComboBox, QSpinBox, QWidget#panel QLineEdit, QWidget#panel QComboBox,
+QWidget#panel QSpinBox { background: rgba(%(field)s,%(f)d); }
+QListWidget, QWidget#panel QListWidget, QTableWidget { background: rgba(%(list)s,%(a)d); }
+QWidget#panel QPlainTextEdit#log { background: rgba(%(log)s,%(f)d); }
+QHeaderView, QHeaderView::section { background: rgba(%(card)s,%(f)d); }
+""" % {"edge": "%d,%d,%d" % _rgb(accent), "a": a, "f": field, "panel": rgb("#11151E"), "card": rgb("#171D28"),
+       "button": rgb("#1B202B"), "field": rgb("#10141D"), "list": rgb("#151A24"), "log": rgb("#090C12")}
+
+
+def glass(color):
+    # card color for the painted delegates, with the chosen panel opacity
+    c = QColor(color)
+    c.setAlpha(round(LOOK.get("glass", 72) * 2.55))
+    return c
+
+
+def paint_wallpaper(p, w, h, colors):
+    # dark base with soft ribbons that glow along their edges; coordinates are fractions of the size
+    dark, mid, light = (QColor(c) for c in colors)
+
+    def tone(color, alpha):
+        c = QColor(color)
+        c.setAlpha(alpha)
+        return c
+
+    def curve(start, *parts):
+        path = QPainterPath(QPointF(start[0] * w, start[1] * h))
+        for c1x, c1y, c2x, c2y, x, y in parts:
+            path.cubicTo(c1x * w, c1y * h, c2x * w, c2y * h, x * w, y * h)
+        return path
+
+    def glow(path, cx, cy, radius, alpha):
+        g = QRadialGradient(cx * w, cy * h, radius * w)
+        g.setColorAt(0, tone(light, alpha))
+        g.setColorAt(0.35, tone(mid, round(alpha * 0.65)))
+        g.setColorAt(1, tone(mid, round(alpha * 0.12)))
+        p.fillPath(path, g)
+
+    def edge(path, x1, x2, alpha):
+        # the line is invisible at x1 and brightest at x2
+        g = QLinearGradient(x1 * w, 0, x2 * w, 0)
+        g.setColorAt(0, tone(light, 0))
+        g.setColorAt(1, tone(light.lighter(125), alpha))
+        p.strokePath(path, QPen(QBrush(g), max(1.0, h / 520)))
+
+    base = QLinearGradient(0, 0, 0, h)
+    base.setColorAt(0, dark)
+    base.setColorAt(0.55, dark)
+    base.setColorAt(1, QColor(mix(dark.name(), mid.name(), 0.22)))
+    p.fillRect(QRectF(0, 0, w, h), base)
+
+    top = ((0.40, 0.25, 0.60, 0.24, 0.81, 0.0),)
+    area = curve((0.22, 0.14), *top)
+    area.lineTo(w, 0)
+    area.lineTo(w, h * 0.55)
+    area.closeSubpath()
+    glow(area, 0.86, -0.04, 0.34, 210)
+    edge(curve((0.22, 0.14), *top), 0.28, 0.82, 190)
+
+    back = ((0.52, 0.70, 0.66, 0.70, 0.80, 0.66), (0.88, 0.63, 0.94, 0.57, 1.0, 0.54))
+    area = curve((0.38, 0.63), *back)
+    area.lineTo(w, h)
+    area.lineTo(w * 0.38, h)
+    area.closeSubpath()
+    glow(area, 1.02, 0.55, 0.45, 80)
+    edge(curve((0.38, 0.63), *back), 0.5, 1.0, 70)
+
+    upper = ((0.11, 0.59, 0.26, 0.575, 0.40, 0.615), (0.50, 0.645, 0.56, 0.68, 0.66, 0.68))
+    ribbon = curve((0.0, 0.685), *upper)
+    for c1x, c1y, c2x, c2y, x, y in ((0.52, 0.75, 0.42, 0.81, 0.30, 0.838), (0.18, 0.825, 0.08, 0.875, 0.0, 0.93)):
+        ribbon.cubicTo(c1x * w, c1y * h, c2x * w, c2y * h, x * w, y * h)
+    ribbon.closeSubpath()
+    glow(ribbon, -0.02, 0.70, 0.55, 225)
+    edge(curve((0.0, 0.685), *upper), 0.55, 0.0, 170)
+
+    top = ((0.48, 0.81, 0.66, 0.66, 0.82, 0.663), (0.89, 0.663, 0.95, 0.69, 1.0, 0.712))
+    lens = curve((0.30, 0.838), *top)
+    for c1x, c1y, c2x, c2y, x, y in ((0.93, 0.87, 0.84, 0.94, 0.73, 0.94), (0.58, 0.94, 0.45, 0.855, 0.30, 0.838)):
+        lens.cubicTo(c1x * w, c1y * h, c2x * w, c2y * h, x * w, y * h)
+    lens.closeSubpath()
+    glow(lens, 1.04, 0.73, 0.58, 240)
+    edge(curve((0.30, 0.838), *top), 0.42, 1.0, 210)
+
+
+def wallpaper_colors(name, accent):
+    for key, _title, _accent, colors in THEMES:
+        if key == name:
+            return colors
+    return (mix("#020206", accent, 0.09), mix("#020206", accent, 0.50), accent)
+
+
+class ThemeTile(QAbstractButton):
+    def __init__(self, key, title, colors):
+        super().__init__()
+        self.key, self.title, self.colors = key, title, colors
+        self.setCheckable(True)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setFixedSize(92, 82)
+
+    def paintEvent(self, _event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        card = QRectF(2, 2, self.width() - 4, 56)
+        clip = QPainterPath()
+        clip.addRoundedRect(card, 10, 10)
+        p.save()
+        p.setClipPath(clip)
+        p.translate(card.topLeft())
+        paint_wallpaper(p, card.width(), card.height(), self.colors)
+        p.restore()
+        on = self.isChecked()
+        p.setBrush(Qt.NoBrush)
+        edge = QColor(mix(accent_color(), "#ffffff", 0.45)) if on else QColor(255, 255, 255, 90 if self.underMouse() else 35)
+        p.setPen(QPen(edge, 2 if on else 1))
+        p.drawRoundedRect(card, 10, 10)
+        if on:
+            dot = QRectF(card.right() - 20, card.top() + 4, 16, 16)
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor("#ffffff"))
+            p.drawEllipse(dot)
+            p.setPen(QPen(QColor(accent_color()), 2))
+            p.drawPolyline([dot.topLeft() + QPointF(4, 8), dot.topLeft() + QPointF(7, 11),
+                            dot.topLeft() + QPointF(12, 5)])
+        p.setPen(QColor("#e8eaf2"))
+        p.drawText(QRectF(0, 62, self.width(), 18), Qt.AlignCenter, self.title)
+
+
+class ColorArea(QWidget):
+    # hue_only: vertical hue bar, otherwise the saturation / brightness square
+    changed = Signal(float, float)
+
+    def __init__(self, hue_only=False):
+        super().__init__()
+        self.hue_only, self.hue, self.x, self.y = hue_only, 0.0, 0.0, 0.0
+        self.setCursor(Qt.CrossCursor)
+        if hue_only:
+            self.setFixedSize(18, 170)
+        else:
+            self.setFixedSize(260, 170)
+
+    def paintEvent(self, _event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        r = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        p.setPen(Qt.NoPen)
+        if self.hue_only:
+            g = QLinearGradient(0, 0, 0, self.height())
+            for i in range(7):
+                g.setColorAt(i / 6, QColor.fromHsvF(min(i / 6, 0.999), 1, 1))
+            p.setBrush(g)
+            p.drawRoundedRect(r, 9, 9)
+        else:
+            g = QLinearGradient(0, 0, self.width(), 0)
+            g.setColorAt(0, QColor("#ffffff"))
+            g.setColorAt(1, QColor.fromHsvF(self.hue, 1, 1))
+            p.setBrush(g)
+            p.drawRoundedRect(r, 10, 10)
+            v = QLinearGradient(0, 0, 0, self.height())
+            v.setColorAt(0, QColor(0, 0, 0, 0))
+            v.setColorAt(1, QColor(0, 0, 0))
+            p.setBrush(v)
+            p.drawRoundedRect(r, 10, 10)
+        point = QPointF(self.width() / 2 if self.hue_only else self.x * self.width(), self.y * self.height())
+        p.setBrush(Qt.NoBrush)
+        p.setPen(QPen(QColor("#ffffff"), 2))
+        p.drawEllipse(point, 7, 7)
+
+    def mousePressEvent(self, event):
+        self.pick(event.position())
+
+    def mouseMoveEvent(self, event):
+        self.pick(event.position())
+
+    def pick(self, pos):
+        self.x = max(0.0, min(1.0, pos.x() / self.width()))
+        self.y = max(0.0, min(1.0, pos.y() / self.height()))
+        self.update()
+        self.changed.emit(self.x, self.y)
 
 
 class StatIcon(QLabel):    # the same shapes as draw_icon in the original
@@ -3582,6 +3845,74 @@ class StatIcon(QLabel):    # the same shapes as draw_icon in the original
         else:
             for x, top in ((10, 19), (15, 14), (20, 9)):
                 p.drawRoundedRect(x, top, 4, 25 - top, 1, 1)
+
+
+def draw_glyph(p, kind, x, y, size, color):
+    # Line icons on a 24x24 grid
+    p.save()
+    p.translate(x, y)
+    p.scale(size / 24.0, size / 24.0)
+    p.setPen(QPen(color, 2.2, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+    p.setBrush(Qt.NoBrush)
+
+    def line(*pts):
+        p.drawPolyline([QPointF(pts[i], pts[i + 1]) for i in range(0, len(pts), 2)])
+
+    if kind == "total":
+        p.drawEllipse(QRectF(3, 3, 18, 18))
+        line(12, 7, 12, 12, 16, 14)
+    elif kind in ("count", "account"):
+        p.drawEllipse(QRectF(8, 3, 8, 8))
+        p.drawArc(QRectF(4, 13, 16, 16), 0, 180 * 16)
+    elif kind == "avg":
+        for bx, top in ((5, 13), (12, 4), (19, 9)):
+            line(bx, 20, bx, top)
+    elif kind == "longest":
+        line(7, 4, 17, 4, 17, 9, 14, 13, 10, 13, 7, 9, 7, 4)
+        line(7, 6, 3, 6, 4, 9, 7, 10)
+        line(17, 6, 21, 6, 20, 9, 17, 10)
+        line(12, 13, 12, 19)
+        line(8, 20, 16, 20)
+    elif kind == "afk":
+        p.drawRoundedRect(QRectF(6, 3, 12, 18), 6, 6)
+        line(12, 7, 12, 10)
+    elif kind == "trend":
+        line(3, 18, 9, 11, 13, 14, 21, 5)
+        line(15, 5, 21, 5, 21, 11)
+    elif kind == "day":
+        p.drawEllipse(QRectF(8, 8, 8, 8))
+        for ray in ((12, 2, 12, 4), (12, 20, 12, 22), (2, 12, 4, 12), (20, 12, 22, 12),
+                    (5, 5, 6, 6), (18, 18, 19, 19), (5, 19, 6, 18), (18, 6, 19, 5)):
+            line(*ray)
+    elif kind == "week":
+        p.drawRoundedRect(QRectF(4, 5, 16, 16), 3, 3)
+        line(4, 10, 20, 10)
+        line(8, 3, 8, 6)
+        line(16, 3, 16, 6)
+    elif kind == "game":
+        p.drawRoundedRect(QRectF(2, 7, 20, 11), 5, 5)
+        line(6, 12.5, 10, 12.5)
+        line(8, 10.5, 8, 14.5)
+        p.drawPoint(QPointF(16, 11))
+        p.drawPoint(QPointF(18, 14))
+    p.restore()
+
+
+class TileIcon(QWidget):
+    def __init__(self, kind):
+        super().__init__()
+        self.kind = kind
+        self.setFixedSize(32, 32)
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        back = QColor(accent_color())
+        back.setAlpha(55)
+        p.setPen(Qt.NoPen)
+        p.setBrush(back)
+        p.drawRoundedRect(self.rect(), 9, 9)
+        draw_glyph(p, self.kind, 7, 7, 18, QColor(mix(accent_color(), "#ffffff", 0.45)))
 
 
 # Explanations shown under checkboxes that have no tooltip of their own
@@ -3618,40 +3949,109 @@ def accent_color():
 # Live recolor without app.setStyleSheet (restyling the whole app takes 0.5+ sec and freezes it).
 # Only visible widgets get their own small style sheet; hidden ones are updated when shown (Skin.eventFilter).
 SKIN_TYPES = (QPushButton, QCheckBox, QRadioButton, QLineEdit, QComboBox, QSpinBox, QTabBar, QListWidget,
-              QPlainTextEdit, QMenu, QLabel)
-SKIN_LABELS = ("section", "chip", "logo")
+              QPlainTextEdit, QMenu, QLabel,
+              QToolButton, QScrollBar, QProgressBar, QHeaderView, QTableWidget, QDialog)
+SKIN_LABELS = ("section", "chip", "logo", "info")
+
+
+@functools.lru_cache(maxsize=8)
+def cached_theme(accent, opacity):
+    return theme(accent)
 
 
 @functools.lru_cache(maxsize=256)
-def skin_sheet(accent, kind):
+def skin_sheet(accent, kind, opacity):
     rules = []
-    for selectors, body in re.findall(r"([^{}]+)\{([^{}]*)\}", re.sub(r"/\*.*?\*/", "", theme(accent), flags=re.S)):
+    for selectors, body in re.findall(r"([^{}]+)\{([^{}]*)\}", re.sub(r"/\*.*?\*/", "", cached_theme(accent, opacity), flags=re.S)):
         keep = [x.strip() for x in selectors.split(",") if kind in re.findall(r"(?<![#\w-])Q\w+", x)]
         if keep:
             rules.append("%s {%s}" % (", ".join(keep), body))
+    if kind in ("QLineEdit", "QPlainTextEdit"):
+        rules.append("%s { selection-background-color: %s; }" % (kind, mix(accent, "#000000", 0.14)))
     return "\n".join(rules)
+
+
+# frame name: (base color, share of accent, corner radius)
+CARDS = {"panel": ("#11151E", .05, 16), "statcard": ("#171D28", .09, 13),
+         "card": ("#171D28", .09, 13), "tile": ("#171D28", .09, 13)}
+
+
+def paint_card(w):
+    base, amount, radius = CARDS[w.objectName()]
+    accent = accent_color()
+    hover = w.objectName() in ("card", "statcard") and w.underMouse()
+    edge = QColor(mix("#171b24", accent, 0.30) if hover else accent)
+    if not hover:
+        edge.setAlpha(75 if w.objectName() == "panel" else 65)
+    p = QPainter(w)
+    p.setRenderHint(QPainter.Antialiasing)
+    p.setPen(QPen(edge, 1))
+    p.setBrush(glass(mix(base, accent, amount)))
+    p.drawRoundedRect(QRectF(w.rect()).adjusted(.5, .5, -.5, -.5), radius, radius)
+    p.end()
+
+
+def paint_titlebar(w):
+    # the native Windows caption in the accent color (Windows 11; Windows 10 only gets the dark caption)
+    if not (w.isWindow() and w.windowType() in (Qt.Window, Qt.Dialog)):
+        return
+    try:
+        hwnd = wintypes.HWND(int(w.winId()))
+        accent = accent_color()
+
+        def put(attribute, value):
+            data = ctypes.c_int(value)
+            ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, attribute, ctypes.byref(data), ctypes.sizeof(data))
+
+        def ref(color):    # COLORREF is 0x00BBGGRR
+            r, g, b = _rgb(color)
+            return r | g << 8 | b << 16
+
+        put(20, 1)                                        # dark caption
+        put(35, ref(mix("#0B0D13", accent, 0.22)))        # caption background
+        put(36, ref("#F4F4F8"))                           # title text
+        put(34, ref(mix("#0B0D13", accent, 0.45)))        # window border
+    except (AttributeError, OSError):
+        pass
 
 
 class Skin(QObject):
     def __init__(self, base):
         super().__init__()
         self.base = base
+        self.start = "%s/%s" % (base, LOOK.get("glass"))
 
     def eventFilter(self, obj, event):
-        if event.type() == QEvent.Show and isinstance(obj, QWidget):
+        kind = event.type()
+        if kind == QEvent.Paint:
+            if isinstance(obj, QFrame) and obj.objectName() in CARDS:
+                paint_card(obj)
+        elif kind == QEvent.Show and isinstance(obj, QWidget):
+            if isinstance(obj, QFrame) and obj.objectName() in CARDS:
+                obj.setAttribute(Qt.WA_Hover)
+            paint_titlebar(obj)
             self.paint(obj)
         return False
 
     def paint(self, w):
         if isinstance(QWidget.window(w), QColorDialog) or w.property("swatch"):
             return
+        # A private style sheet on an inner editor would override the spin box rules
+        if isinstance(w, QLineEdit) and isinstance(w.parentWidget(), (QAbstractSpinBox, QComboBox)):
+            return
         accent = accent_color()
         light = mix(accent, "#ffffff", 0.45)
+        if w.metaObject().className() == "QTipLabel":
+            if accent != self.start.split("/")[0]:
+                w.setStyleSheet(skin_sheet(accent, "QToolTip", LOOK.get("glass")).replace("QToolTip", "QLabel"))
+            return
         kind = next((t for t in SKIN_TYPES if isinstance(w, t)), None)
-        if kind is not None and (kind is not QLabel or w.objectName() in SKIN_LABELS):
-            if w.property("skin") != accent and (accent != self.base or w.property("skin")):
-                w.setProperty("skin", accent)
-                w.setStyleSheet(skin_sheet(accent, kind.__name__))
+        own = w.styleSheet() and not w.property("skin")
+        if kind is not None and not own and (kind is not QLabel or w.objectName() in SKIN_LABELS):
+            key = "%s/%s" % (accent, LOOK.get("glass"))
+            if w.property("skin") != key and (key != self.start or w.property("skin")):
+                w.setProperty("skin", key)
+                w.setStyleSheet(skin_sheet(accent, kind.__name__, LOOK.get("glass")))
             return
         self.recolor(w, "css", w.styleSheet, w.setStyleSheet, accent, light)
         if isinstance(w, QLabel):
@@ -3672,6 +4072,87 @@ class Skin(QObject):
         w.setProperty(name + "_last", new)
         if new != value:
             put(new)
+
+
+class NumBox(QSpinBox):
+    # a plain number field without the up/down arrows
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.setButtonSymbols(QAbstractSpinBox.NoButtons)
+
+
+TIME_SEC = [("sec", 1), ("min", 60), ("h", 3600)]    # value is stored in seconds
+TIME_MIN = [("min", 1), ("h", 60)]                   # value is stored in minutes
+
+
+class UnitBox(QWidget):
+    """Number field with its unit; with several units the unit is a dropdown.
+    value() and low/high are in the stored unit, factor = stored units in one shown unit."""
+
+    def __init__(self, value, low, high, units, save=None, unit=None, convert=False, on_unit=None):
+        super().__init__()
+        self.low, self.high, self.units, self.save = low, high, units, save
+        self.convert, self.on_unit, self.stored = convert, on_unit, value
+        names = [n for n, _ in units]
+        if unit not in names:
+            # the largest unit that gives a whole number
+            whole = [(f, n) for n, f in units if value and abs(value / f - round(value / f)) < 1e-6]
+            unit = max(whole)[1] if whole else next(n for n, f in units if f == 1)
+        line = QHBoxLayout(self)
+        line.setContentsMargins(0, 0, 0, 0)
+        line.setSpacing(0)
+        self.spin = NumBox()
+        self.spin.setObjectName("joined")
+        self.spin.setKeyboardTracking(False)
+        self.spin.setFixedWidth(90)
+        line.addWidget(self.spin)
+        # the unit is a tile stuck to the field; with several units a click opens the list
+        self.pick = QToolButton(objectName="unit", text=unit)
+        self.pick.setFixedWidth(58)
+        self.pick.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Expanding)
+        if len(units) > 1:
+            menu = QMenu(self.pick)
+            for name in names:
+                menu.addAction(name, lambda n=name: self.change_unit(n))
+            self.pick.setMenu(menu)
+            self.pick.setPopupMode(QToolButton.InstantPopup)
+            self.pick.setCursor(Qt.PointingHandCursor)
+        line.addWidget(self.pick)
+        line.addStretch(1)
+        self.factor = dict(units)[unit]
+        self.show_value(value / self.factor)
+        self.spin.valueChanged.connect(self.changed)
+
+    def show_value(self, number):
+        low = math.ceil(self.low / self.factor - 1e-6)
+        high = max(low, math.floor(self.high / self.factor + 1e-6))
+        self.spin.blockSignals(True)
+        self.spin.setRange(low, high)
+        self.spin.setValue(round(number))
+        self.spin.blockSignals(False)
+
+    def change_unit(self, name):
+        # time keeps the typed number (10 min -> 10 sec), RAM converts it (80 % -> GB)
+        if name == self.pick.text():
+            return
+        self.pick.setText(name)
+        number = self.stored / dict(self.units)[name] if self.convert else self.spin.value()
+        self.factor = dict(self.units)[name]
+        self.show_value(number)
+        if self.on_unit:
+            self.on_unit(name)
+        if not self.convert:
+            self.changed()
+
+    def changed(self, *_):
+        value = self.spin.value() * self.factor
+        value = int(round(value)) if abs(value - round(value)) < 1e-6 else value
+        self.stored = min(self.high, max(self.low, value))
+        if self.save:
+            self.save(self.stored)
+
+    def value(self):
+        return self.stored
 
 
 def add_hints(root):
@@ -3714,7 +4195,7 @@ def compact(root):
             w = item.widget()
             if item.spacerItem() and item.expandingDirections() & Qt.Horizontal:
                 spring = True
-            if not isinstance(w, (QPushButton, QComboBox, QLineEdit, QSpinBox)):
+            if not isinstance(w, (QPushButton, QComboBox, QLineEdit, QSpinBox)) or w.property("wide"):
                 continue
             found = True
             if w.maximumWidth() == 16777215:    # widgets with their own width limit stay as they are
@@ -3735,22 +4216,114 @@ SUBTITLES = {
     "Performance": "Keep many Roblox clients light: memory, frame rate, graphics and priority.",
     "Webhook": "Send what happens to a Discord channel and, if you want, control the manager from there.",
     "Settings": "",
+    "Appearance": "Theme, background and transparency.",
     "Help": "How everything in Account Manager works.",
 }
+
+
+# Header and section icons on a 24x24 grid, separated by ";":
+# L = polyline, R = rounded rect (x y w h radius), E = ellipse (x y w h)
+ICONS = {
+    "home": "L 3 11 12 3 21 11;L 5 10 5 21 19 21 19 10;R 10 14 4 7 1",
+    "rocket": "L 8 14 9 9 14 4 20 4 20 10 15 15 10 16 8 14;E 13 7 4 4;L 8 14 4 12 7 9 10 9;L 10 16 12 20 15 17 15 14;L 6 17 3 21",
+    "monitor": "R 3 4 18 13 2;L 12 17 12 21;L 8 21 16 21",
+    "grid": "R 4 4 7 7 1;R 13 4 7 7 1;R 4 13 7 7 1;R 13 13 7 7 1",
+    "pulse": "L 2 12 7 12 9 5 14 19 16 12 22 12",
+    "eye": "L 2 12 6 7 12 5 18 7 22 12 18 17 12 19 6 17 2 12;E 9 9 6 6",
+    "bookmark": "L 6 3 18 3 18 21 12 16 6 21 6 3",
+    "bolt": "L 13 2 5 14 11 14 10 22 19 9 13 9 13 2",
+    "leaf": "L 5 19 5 11 10 6 20 4 18 14 13 19 5 19;L 3 21 14 10",
+    "chip": "R 6 6 12 12 2;R 10 10 4 4 0;L 9 2 9 6;L 15 2 15 6;L 9 18 9 22;L 15 18 15 22;L 2 9 6 9;L 2 15 6 15;L 18 9 22 9;L 18 15 22 15",
+    "memory": "R 3 7 18 10 1;L 7 10 7 14;L 12 10 12 14;L 17 10 17 14;L 6 17 6 20;L 12 17 12 20;L 18 17 18 20",
+    "cube": "L 12 2 21 7 21 17 12 22 3 17 3 7 12 2;L 3 7 12 12 21 7;L 12 12 12 22",
+    "flag": "L 5 22 5 3;L 5 4 18 4 15 9 18 14 5 14",
+    "send": "L 3 11 21 3 14 21 11 13 3 11;L 11 13 21 3",
+    "link": "R 2 9 12 6 3;R 10 9 12 6 3",
+    "bell": "L 5 17 7 14 7 9 9 5 12 4 15 5 17 9 17 14 19 17 5 17;L 10 20 14 20",
+    "chart": "L 3 3 3 21 21 21;L 8 17 8 12;L 13 17 13 7;L 18 17 18 10",
+    "gamepad": "R 2 7 20 11 5;L 6 12 10 12;L 8 10 8 14;E 15 10 1 1;E 17 13 1 1",
+    "gear": "E 6 6 12 12;E 10 10 4 4;L 12 2 12 6;L 12 18 12 22;L 2 12 6 12;L 18 12 22 12;L 5 5 8 8;L 16 16 19 19;L 5 19 8 16;L 16 8 19 5",
+    "user": "E 8 3 8 8;L 4 21 5 17 8 14 16 14 19 17 20 21",
+    "repeat": "L 4 12 4 7 19 7;L 16 4 19 7 16 10;L 20 12 20 17 5 17;L 8 14 5 17 8 20",
+    "window": "R 3 4 18 16 2;L 3 9 21 9",
+    "palette": "E 3 3 18 18;E 7 8 2 2;E 11 6 2 2;E 15 8 2 2;E 13 14 4 4",
+    "drop": "L 12 3 18 11 19 15 16 20 12 21 8 20 5 15 6 11 12 3",
+    "image": "R 3 4 18 16 2;E 7 8 3 3;L 4 18 10 13 14 16 17 12 21 16",
+    "help": "E 3 3 18 18;L 9 9 10 7 12 6 14 7 15 9 12 12 12 14;L 12 17 12 18",
+    "download": "L 12 3 12 15;L 7 10 12 15 17 10;L 4 20 20 20",
+    "play": "L 7 4 20 12 7 20 7 4",
+    "record": "E 4 4 16 16;E 9 9 6 6",
+    "keyboard": "R 2 6 20 12 2;L 6 10 7 10;L 11 10 13 10;L 17 10 18 10;L 8 14 16 14",
+}
+
+# Page or section title -> icon
+ICON_NAMES = {
+    "Home": "home", "Launch": "rocket", "Windows & Layout": "monitor", "Monitor": "pulse",
+    "Presets": "bookmark", "Performance": "bolt", "Webhook": "send", "Settings": "gear",
+    "Appearance": "palette", "Help": "help",
+    "Preview": "eye", "Screen": "monitor", "Grid": "grid", "Automation": "repeat",
+    "Ready to launch": "rocket",
+    "Roblox": "cube", "Launching": "rocket", "Accounts": "user", "Window": "window", "Updates": "download",
+    "Save what is running now": "download", "Your presets": "bookmark", "Options": "gear",
+    "Anti-AFK": "repeat", "Efficiency mode": "leaf", "Memory (RAM)": "memory", "CPU priority": "chip",
+    "Low-load mode (AFK farming)": "leaf", "Roblox graphics": "image", "Custom FastFlags": "flag",
+    "Connection": "link", "Tell me when...": "bell", "Status report": "chart",
+    "Control from Discord (optional)": "gamepad",
+    "Theme": "palette", "Custom color": "drop", "Background": "image",
+    "Playback": "play", "Recording": "record", "Hotkeys (work in other windows)": "keyboard",
+    "Quick start": "flag", "Accounts list": "user", "Launch tab": "rocket", "Layout tab": "grid",
+    "Monitor tab": "pulse", "Presets tab": "bookmark", "Performance tab": "bolt", "Webhook tab": "send",
+    "Macro recorder": "record", "Problems": "help",
+}
+
+
+class PageIcon(QWidget):
+    # painted in code, so it follows the accent color and needs no image files
+    def __init__(self, title, size):
+        super().__init__()
+        self.kind = ICON_NAMES.get(title, "grid")
+        self.setFixedSize(size, size)
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        side, accent = self.width(), accent_color()
+        big = side > 30
+        fill = QLinearGradient(0, 0, side, side)
+        top, bottom = QColor(accent), QColor(accent)
+        top.setAlpha(255 if big else 70)
+        bottom.setAlpha(110 if big else 35)
+        fill.setColorAt(0, top)
+        fill.setColorAt(1, bottom)
+        p.setPen(Qt.NoPen)
+        p.setBrush(fill)
+        p.drawRoundedRect(QRectF(0, 0, side, side), side * 0.28, side * 0.28)
+        glyph = side * 0.62
+        p.translate((side - glyph) / 2, (side - glyph) / 2)
+        p.scale(glyph / 24, glyph / 24)
+        color = QColor("#ffffff" if big else mix(accent, "#ffffff", 0.55))
+        p.setPen(QPen(color, 1.8, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        p.setBrush(Qt.NoBrush)
+        for part in ICONS[self.kind].split(";"):
+            shape, *nums = part.split()
+            v = [float(n) for n in nums]
+            if shape == "L":
+                p.drawPolyline([QPointF(x, y) for x, y in zip(v[::2], v[1::2])])
+            elif shape == "R":
+                p.drawRoundedRect(QRectF(*v[:4]), v[4], v[4])
+            else:
+                p.drawEllipse(QRectF(*v))
 
 
 def section_widget(text):
     box = QWidget()
     line = QHBoxLayout(box)
-    line.setContentsMargins(2, 14, 6, 6)
-    line.setSpacing(8)
-    mark = QFrame()
-    mark.setFixedSize(6, 6)
-    mark.setStyleSheet("background: %s" % accent_color())
+    line.setContentsMargins(0, 14, 6, 6)
+    line.setSpacing(10)
     rule = QFrame()
     rule.setFixedHeight(1)
     rule.setStyleSheet("background: #262c39")
-    line.addWidget(mark, 0, Qt.AlignVCenter)
+    line.addWidget(PageIcon(text, 24), 0, Qt.AlignVCenter)
     line.addWidget(QLabel(text, objectName="sectiontext"))
     line.addWidget(rule, 1, Qt.AlignVCenter)
     return box
@@ -3817,15 +4390,16 @@ def add_info_icons(page):
         line.addStretch(1)
 
 
-def page_header(title, subtitle):
+def page_header(title, subtitle, inset=10):
     head = QWidget()
+    head.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
     col = QVBoxLayout(head)
-    col.setContentsMargins(10, 6, 10, 0)
+    col.setContentsMargins(inset, 6, inset, 0)
     col.addWidget(QLabel(title, objectName="title"))
     bar = QFrame()
     bar.setFixedSize(36, 3)
     bar.setStyleSheet("background: %s; border-radius: 1px" % accent_color())
-    col.addWidget(bar)
+    col.addWidget(bar, 0, Qt.AlignLeft)    # aligned, so the short bar does not limit the header width
     if subtitle:
         col.addWidget(QLabel(subtitle, objectName="subtitle", wordWrap=True))
     return head
@@ -3869,6 +4443,123 @@ class WheelGuard(QObject):
         return False
 
 
+class WrapGuard(QObject):
+    # Qt scroll areas ignore heightForWidth, so wrapped labels get cut off in a narrow window
+    def eventFilter(self, obj, event):
+        kind = event.type()
+        if not isinstance(obj, QLabel) or kind not in (QEvent.Resize, QEvent.Paint, QEvent.StyleChange):
+            return False
+        if not obj.wordWrap() or obj.maximumHeight() < 16777215:
+            return False
+        key = "%d|%s|%s" % (obj.width(), obj.font().key(), obj.text())
+        if kind == QEvent.StyleChange or obj.property("wrapkey") != key:
+            obj.setProperty("wrapkey", key)
+            obj.setMinimumHeight(0)
+            obj.setMinimumHeight(max(0, obj.heightForWidth(obj.width())))
+        return False
+
+
+class TabStrip(QWidget):
+    # replaces the native tab bar: only whole tabs are shown and the arrows move one tab at a time
+    HEIGHT, ARROW, GAP = 38, 24, 4
+
+    def __init__(self, tabs):
+        super().__init__()
+        self.tabs, self.first = tabs, 0
+        self.setFixedHeight(self.HEIGHT)
+        self.buttons = []
+        for i in range(tabs.count()):
+            button = QToolButton(self, objectName="navtab")
+            button.setText(tabs.tabText(i))
+            button.setCheckable(True)
+            button.setCursor(Qt.PointingHandCursor)
+            button.clicked.connect(functools.partial(self.pick, i))
+            self.buttons.append(button)
+        self.left = QToolButton(self, objectName="navarrow")
+        self.right = QToolButton(self, objectName="navarrow")
+        for arrow, kind, step in ((self.left, Qt.LeftArrow, -1), (self.right, Qt.RightArrow, 1)):
+            arrow.setArrowType(kind)
+            arrow.setFixedSize(self.ARROW, self.HEIGHT)
+            arrow.clicked.connect(functools.partial(self.step, step))
+        tabs.tabBar().hide()
+        tabs.currentChanged.connect(lambda _: self.reveal())
+        self.reveal()
+
+    def pick(self, index, *_):
+        self.tabs.setCurrentIndex(index)
+        self.reveal()
+
+    def widths(self):
+        for button in self.buttons:
+            button.ensurePolished()
+        return [button.sizeHint().width() for button in self.buttons]
+
+    def room(self, widths):
+        total = sum(widths) + self.GAP * (len(widths) - 1)
+        if total <= self.width():
+            return self.width(), False
+        return self.width() - 2 * (self.ARROW + self.GAP), True
+
+    def last_first(self, widths, room):
+        # the largest useful scroll position: the final tab is fully visible
+        used, index = 0, len(widths)
+        while index > 0 and used + widths[index - 1] <= room:
+            used += widths[index - 1] + self.GAP
+            index -= 1
+        return min(index, len(widths) - 1)
+
+    def step(self, delta, *_):
+        self.first += delta
+        self.arrange()
+
+    def wheelEvent(self, event):
+        delta = event.angleDelta().y() or event.angleDelta().x()
+        if delta:
+            self.step(-1 if delta > 0 else 1)
+        event.accept()
+
+    def reveal(self):
+        current = self.tabs.currentIndex()
+        widths = self.widths()
+        room = self.room(widths)[0]
+        for i, button in enumerate(self.buttons):
+            button.setChecked(i == current)
+        if 0 <= current < len(widths):
+            self.first = min(self.first, current)
+            while self.first < current and sum(widths[self.first:current + 1]) + self.GAP * (current - self.first) > room:
+                self.first += 1
+        self.arrange()
+
+    def arrange(self):
+        widths = self.widths()
+        room, scrolling = self.room(widths)
+        top = self.last_first(widths, room) if scrolling else 0
+        self.first = max(0, min(self.first, top))
+        start = self.ARROW + self.GAP if scrolling else 0
+        x, full = start, False
+        for i, (button, width) in enumerate(zip(self.buttons, widths)):
+            full = full or (i > self.first and x + width > start + room)
+            shown = i >= self.first and not full
+            button.setVisible(shown)
+            if shown:
+                button.setGeometry(x, 0, width, self.HEIGHT)
+                x += width + self.GAP
+        self.left.setVisible(scrolling)
+        self.right.setVisible(scrolling)
+        self.left.move(0, 0)
+        self.right.move(self.width() - self.ARROW, 0)
+        self.left.setEnabled(self.first > 0)
+        self.right.setEnabled(self.first < top)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.reveal()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self.reveal()
+
+
 class Bus(QObject):
     run = Signal(object)    # background threads hand a function to the window thread
 
@@ -3896,29 +4587,34 @@ class RowDelegate(QStyledItemDelegate):
             p.drawText(QRect(int(x), int(cy) - 10, max(0, int(width)), 20), Qt.AlignVCenter, value)
             return p.fontMetrics().horizontalAdvance(value)
 
-        r = option.rect
         accent = accent_color()
+        light = mix(accent, "#ffffff", 0.45)
+        base = mix("#171b24", accent, 0.12)
+        line = mix("#262c39", accent, 0.30)
+        under = mix("#11141b", accent, 0.10)
+        r = option.rect
         sel = bool(option.state & QStyle.State_Selected)
         hov = bool(option.state & QStyle.State_MouseOver)
         card = r.adjusted(4, 6, -4, -7)
         if sel:
-            box(r.adjusted(0, 0, 0, -2), 17, blend("#11141b", accent, 0.06))
-            box(r.adjusted(2, 2, -2, -4), 15, blend("#11141b", accent, 0.12))
+            box(r.adjusted(0, 0, 0, -2), 17, blend(under, accent, 0.18))
+            box(r.adjusted(2, 2, -2, -4), 15, blend(under, accent, 0.30))
         else:
-            box(card.adjusted(1, 3, -1, 3), 13, blend("#11141b", "#000000", 0.5))
-        fill = mix("#171b24", accent, 0.10) if sel else mix("#171b24", "#ffffff", 0.04) if hov else "#171b24"
-        edge = QColor(accent) if sel else blend("#262c39", "#ffffff", 0.12) if hov else QColor("#262c39")
-        box(card, 13, QColor(fill), edge)
-        p.setPen(blend(fill, "#ffffff", 0.07))
+            box(card.adjusted(1, 3, -1, 3), 13, glass(mix(under, "#000000", 0.5)))
+        fill = mix(base, accent, 0.22) if sel else mix(base, accent, 0.09) if hov else base
+        edge = QColor(accent) if sel else blend(line, accent, 0.45) if hov else QColor(line)
+        box(card, 13, glass(fill), edge)
+        p.setPen(blend(fill, light, 0.12))
         p.drawLine(card.left() + 14, card.top() + 1, card.right() - 14, card.top() + 1)
         if sel:
-            box(QRect(card.left() + 1, card.top() + 14, 4, card.height() - 28), 2, QColor(accent))
+            box(QRect(card.left() + 1, card.top() + 14, 4, card.height() - 28), 2, QColor(light))
 
         status = index.data(Qt.UserRole + 2) or ""
         ring, ink, tint = {"Invalid cookie": ("#f07a82",) * 3, "Running": ("#35c46f",) * 3,
                            "In game": ("#35c46f",) * 3, "In studio": ("#35c46f",) * 3,
                            "Online": ("#6ea8ff",) * 3}.get(
-            status, ("#596176", "#a4abbd", "#8b92a6") if status else ("#262c39", "#8a91a6", "#8b92a6"))
+            status, (mix("#596176", accent, 0.55), mix("#a4abbd", accent, 0.30), mix("#8b92a6", accent, 0.45))
+                    if status else (line, "#8a91a6", "#8b92a6"))
         mid = card.center().y() + 1
         face = QRect(card.left() + 23, mid - 20, 40, 40)
         icon = index.data(Qt.DecorationRole)
@@ -3962,11 +4658,13 @@ def am_row_height():
 
 class Chart(QFrame):
     # vertical bars (labels + values) or horizontal bars (list of (name, seconds))
-    def __init__(self, title, subtitle, color, horizontal=False, label_every=None):
+    def __init__(self, title, subtitle, color, horizontal=False, label_every=None, icon=""):
         super().__init__(objectName="card")
+        self.icon = icon
         self.title, self.subtitle, self.base = title, subtitle, color
         self.horizontal, self.label_every = horizontal, label_every
         self.labels, self.values, self.hi, self.hits = [], [], None, []
+        self.hover = -1
         self.setMinimumHeight(240)
         self.setMouseTracking(True)
 
@@ -3979,7 +4677,30 @@ class Chart(QFrame):
         self.update()
 
     def mouseMoveEvent(self, event):
-        self.setToolTip(next((text for rect, text in self.hits if rect.contains(event.position().toPoint())), ""))
+        pos = event.position().toPoint()
+        self.set_hover(next((i for i, rect in enumerate(self.hits) if rect.contains(pos)), -1))
+
+    def leaveEvent(self, event):
+        super().leaveEvent(event)
+        self.set_hover(-1)
+
+    def set_hover(self, index):
+        if index != self.hover:
+            self.hover = index
+            self.update()
+
+    def bar_brush(self, rect, index):
+        color = self.color
+        if index == self.hover:
+            color = color.darker(165)
+        elif index == self.hi and not self.horizontal:
+            color = QColor(mix(color.name(), "#ffffff", 0.25))
+        end = rect.topRight() if self.horizontal else rect.bottomLeft()
+        grad = QLinearGradient(QPointF(rect.topLeft()), QPointF(end))
+        light, dark = color.lighter(130), color.darker(135)
+        grad.setColorAt(0, dark if self.horizontal else light)
+        grad.setColorAt(1, light if self.horizontal else dark)
+        return QBrush(grad)
 
     def paintEvent(self, event):
         super().paintEvent(event)
@@ -3992,7 +4713,9 @@ class Chart(QFrame):
         small.setPointSize(8)
         p.setFont(bold)
         p.setPen(QColor("#e9ecf3"))
-        p.drawText(14, 24, self.title)
+        if self.icon:
+            draw_glyph(p, self.icon, 14, 10, 18, QColor(mix(self.color.name(), "#ffffff", 0.25)))
+        p.drawText(38 if self.icon else 14, 24, self.title)
         p.setFont(small)
         p.setPen(QColor("#8a91a6"))
         area = self.rect().adjusted(14, 32, -14, -10)
@@ -4010,9 +4733,11 @@ class Chart(QFrame):
                 p.drawText(QRect(area.left(), y, room, 20), Qt.AlignVCenter,
                            p.fontMetrics().elidedText(name, Qt.ElideRight, room - 6))
                 length = max(3, int((area.width() - room - 60) * value / top))
+                self.hits.append(QRect(area.left(), y, area.width(), 24))
+                bar = QRect(area.left() + room, y + 4, length, 12)
                 p.setPen(Qt.NoPen)
-                p.setBrush(self.color)
-                p.drawRoundedRect(QRect(area.left() + room, y + 4, length, 12), 5, 5)
+                p.setBrush(self.bar_brush(bar, i))
+                p.drawRoundedRect(bar, 5, 5)
                 p.setPen(QColor("#8a91a6"))
                 p.drawText(QRect(area.left() + room + length + 6, y, 60, 20), Qt.AlignVCenter, fmt_dur(value))
         else:
@@ -4027,19 +4752,31 @@ class Chart(QFrame):
             count = len(self.values)
             slot = plot.width() / count
             every = self.label_every or max(1, int(count * 36 / max(plot.width(), 1)) + 1)
+            tip = None
             for i, (label, value) in enumerate(zip(self.labels, self.values)):
                 x = plot.left() + slot * i
                 height = int(plot.height() * value / ymax)
+                bar = QRect(int(x + slot * 0.16), plot.bottom() - height, max(2, int(slot * 0.68)), height)
                 p.setPen(Qt.NoPen)
-                p.setBrush(QColor(mix(self.color.name(), "#ffffff", 0.35)) if i == self.hi else self.color)
                 if height:
-                    p.drawRoundedRect(QRect(int(x + slot * 0.16), plot.bottom() - height,
-                                            max(2, int(slot * 0.68)), height), 3, 3)
-                self.hits.append((QRect(int(x), plot.top(), int(slot) + 1, plot.height()),
-                                  "%s   %s" % (label, fmt_dur(value))))
+                    p.setBrush(self.bar_brush(bar, i))
+                    p.drawRoundedRect(bar, 3, 3)
+                self.hits.append(QRect(int(x), plot.top(), int(slot) + 1, plot.height()))
+                if i == self.hover:
+                    tip = (bar.center().x(), bar.top(), "%s   %s" % (label, fmt_dur(value) if value else "0m"))
                 if (i if self.label_every else count - 1 - i) % every == 0:
                     p.setPen(QColor("#8a91a6"))
                     p.drawText(QRect(int(x + slot / 2) - 24, plot.bottom() + 3, 48, 14), Qt.AlignCenter, label)
+            if tip:    # drawn last so it stays above the neighbouring bars
+                cx, top, text = tip
+                wide = p.fontMetrics().horizontalAdvance(text) + 18
+                left = max(4, min(cx - wide // 2, self.width() - wide - 4))
+                box = QRect(left, max(plot.top(), top - 28), wide, 22)
+                p.setPen(QPen(self.color, 1))
+                p.setBrush(QColor("#11141b"))
+                p.drawRoundedRect(box, 7, 7)
+                p.setPen(QColor("#ffffff"))
+                p.drawText(box, Qt.AlignCenter, text)
 
 
 class Spark(QWidget):
@@ -4072,39 +4809,143 @@ class Spark(QWidget):
         p.drawPath(path)
 
 
+class Area(Spark):
+    # smooth filled CPU chart for the monitor cards
+    def __init__(self):
+        super().__init__(accent_color(), "cpu")
+
+    def paintEvent(self, _event):
+        if len(self.values) < 2:
+            return
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        values = self.values[-45:]
+        high = max(max(values) * 1.2, 5.0)
+        step, h = self.width() / (len(values) - 1), self.height()
+        pts = [QPointF(i * step, h - 3 - v / high * (h - 8)) for i, v in enumerate(values)]
+        line = QPainterPath(pts[0])
+        for a, b in zip(pts, pts[1:]):
+            mid = (a.x() + b.x()) / 2
+            line.cubicTo(QPointF(mid, a.y()), QPointF(mid, b.y()), b)
+        fill = QPainterPath(line)
+        fill.lineTo(self.width(), h)
+        fill.lineTo(0, h)
+        color = QColor(accent_color())
+        shade = QLinearGradient(0, 0, 0, h)
+        color.setAlpha(110)
+        shade.setColorAt(0, color)
+        color.setAlpha(10)
+        shade.setColorAt(1, color)
+        p.fillPath(fill, shade)
+        color.setAlpha(255)
+        p.setPen(QPen(color, 2))
+        p.drawPath(line)
+
+
+class Shot(QWidget):
+    # rounded window preview with a status chip in the corner
+    def __init__(self):
+        super().__init__()
+        self.picture, self.chip = None, ""
+        self.setMinimumSize(200, 156)
+
+    def paintEvent(self, _event):
+        p = QPainter(self)
+        p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
+        clip = QPainterPath()
+        clip.addRoundedRect(QRectF(self.rect()), 10, 10)
+        p.setClipPath(clip)
+        p.fillRect(self.rect(), QColor("#0b0d13"))
+        if self.picture:
+            size = self.picture.size().scaled(self.size(), Qt.KeepAspectRatio)
+            target = QRect(QPoint(0, 0), size)
+            target.moveCenter(self.rect().center())
+            p.drawPixmap(target, self.picture)
+        else:
+            p.setPen(QColor("#8a91a6"))
+            p.drawText(self.rect(), Qt.AlignCenter, "Offline" if self.chip.startswith("Offline") else "Waiting for window...")
+        chip = QRect(8, self.height() - 32, p.fontMetrics().horizontalAdvance(self.chip) + 20, 24)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(10, 12, 18, 215))
+        p.drawRoundedRect(chip, 7, 7)
+        p.setPen(QColor("#e9ecf3"))
+        p.drawText(chip, Qt.AlignCenter, self.chip)
+
+
 class MonCard(QFrame):
-    def __init__(self, window, pid):
-        super().__init__(objectName="card")
-        col = QVBoxLayout(self)
-        self.title, self.sub = QLabel(), QLabel()
-        self.preview = QLabel("waiting for window...", alignment=Qt.AlignCenter)
-        self.preview.setFixedHeight(MON_PREV_H)
-        self.preview.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
-        self.preview.setStyleSheet("background: #0e1016; color: #8a91a6")
+    # one account: a big card with a preview (grid) or a single row without it (list)
+    def __init__(self, window, key, grid):
+        super().__init__(objectName="monCard")
+        self.pid, self.shot, self.face_key = None, None, None
+        self.face = QLabel(alignment=Qt.AlignCenter)
+        self.face.setFixedSize(46, 46)
+        self.name = QLabel(objectName="monName")
+        self.badge = QLabel(alignment=Qt.AlignCenter)
+        self.badge.setFixedHeight(22)
+        self.note = QLabel(objectName="monDim")
         self.cpu, self.ram = QLabel(), QLabel()
-        self.cpu_line, self.ram_line = Spark("#3b82f6", "cpu"), Spark("#8b5cf6", "mem")
-        col.setContentsMargins(12, 12, 12, 10)
-        for w in (self.title, self.sub, self.preview):
-            w.setMinimumWidth(0)
-            col.addWidget(w)
-        self.sub.setWordWrap(True)
-        self.sub.setObjectName("subtitle")
-        for label, spark in ((self.cpu, self.cpu_line), (self.ram, self.ram_line)):
-            line = QHBoxLayout()
-            label.setFixedWidth(90)
-            line.addWidget(label)
-            line.addWidget(spark, 1)
-            col.addLayout(line)
-        buttons = QHBoxLayout()
-        for i, (text, slot) in enumerate((("Size", window.resize_client), ("Focus", window.focus_client),
-                                          ("Min", window.minimize_client), ("Close", window.close_client))):
-            b = QPushButton(text, objectName="danger" if text == "Close" else "")
-            b.clicked.connect(lambda _=False, f=slot: f(pid))
-            buttons.addStretch(1)
-            buttons.addWidget(b)
-        buttons.addStretch(1)
-        col.addLayout(buttons)
-        compact(self)
+        self.chart = Area()
+        more = QPushButton("\u22ef", objectName="monTool")
+        more.setProperty("swatch", True)
+        more.clicked.connect(lambda _=False: window.monitor_menu(key, more))
+        head = QHBoxLayout()
+        head.setSpacing(10)
+        for w in (self.face, self.name, self.badge):
+            head.addWidget(w, 0, Qt.AlignVCenter)
+        head.addStretch(1)
+        if grid:
+            head.addWidget(more)
+            col = QVBoxLayout(self)
+            col.setContentsMargins(14, 12, 14, 14)
+            col.setSpacing(12)
+            col.addLayout(head)
+            body = QHBoxLayout()
+            body.setSpacing(16)
+            self.shot = Shot()
+            body.addWidget(self.shot, 1)
+            side = QVBoxLayout()
+            side.addWidget(self.cpu)
+            side.addWidget(self.ram)
+            self.chart.setFixedSize(130, 48)
+            side.addWidget(self.chart)
+            body.addLayout(side)
+            col.addLayout(body)
+        else:
+            head.setContentsMargins(14, 8, 14, 8)
+            for w, width in ((self.note, 170), (self.cpu, 80), (self.ram, 90)):
+                w.setFixedWidth(width)
+                head.addWidget(w)
+            self.chart.setFixedSize(120, 34)
+            head.addWidget(self.chart)
+            head.addWidget(more)
+            self.setLayout(head)
+
+    def show_data(self, name, state, note, cpu, mem, history, icon):
+        self.name.setText(name)
+        color = {"In game": "#35c46f", "Running": "#35c46f"}.get(state, "#8a91a6")
+        self.badge.setText("\u25cf " + state)
+        self.badge.setStyleSheet("color: %s; background: %s; border-radius: 11px; padding: 0 10px; font-size: 8pt;"
+                                 % (color, mix("#171b24", color, 0.18)))
+        face_key = (icon.cacheKey() if icon else name, color)
+        if face_key != self.face_key:
+            self.face_key = face_key
+            if icon:
+                self.face.setPixmap(round_pixmap(icon.pixmap(48, 48), 40, 20, self.devicePixelRatioF()))
+            else:
+                self.face.setText(name[:1].upper())
+            self.face.setStyleSheet("border: 2px solid %s; border-radius: 23px;" % color)
+        for label, title, value in ((self.cpu, "CPU", "-" if cpu is None else "%.1f%%" % cpu),
+                                    (self.ram, "RAM", "-" if mem is None else "%.2f GB" % (mem / 1024.0))):
+            label.setText("<span style='color:#8a91a6'>%s</span><br><b style='font-size:11pt'>%s</b>"
+                          % (title, value))
+        self.chart.values = history
+        self.chart.update()
+        self.note.setText(note)
+        if self.shot:
+            self.shot.chip = note
+            if self.pid is None:
+                self.shot.picture = None
+            self.shot.update()
 
 
 TILE_ROLE = Qt.UserRole        # the game / server dict (picked item data)
@@ -4179,7 +5020,7 @@ class TileDelegate(QStyledItemDelegate):
         card.moveCenter(option.rect.center())
         fill = mix("#171b24", accent, 0.14) if sel else mix("#171b24", "#ffffff", 0.05) if hov else "#171b24"
         edge = accent if sel else mix("#262c39", accent, 0.5) if hov else "#262c39"
-        p.setBrush(QColor(fill))
+        p.setBrush(glass(fill))
         p.setPen(QPen(QColor(edge), 1))
         p.drawRoundedRect(QRectF(card).adjusted(0.5, 0.5, -0.5, -0.5), 16, 16)
         return card
@@ -4398,10 +5239,7 @@ class LayoutPreview(QWidget):
             return
         p = QPainter(self)
         p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform | QPainter.TextAntialiasing)
-        p.setBrush(QColor("#08090d"))
-        p.setPen(QColor("#262c39"))
-        p.drawRect(QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5))
-        p.drawRect(self.geo)
+        self.backdrop(p)
         self.empty_grid(p)
         d = self.drag
         order = d["prov"] if d else list(range(len(self.acts)))
@@ -4423,17 +5261,69 @@ class LayoutPreview(QWidget):
         if lifted:
             self.cell(p, lifted[0], lifted[1], number.get(lifted[0], 0), True)
         if not self.acts:
-            card = QRectF(0, 0, 300, 60)
+            card = QRectF(0, 0, 310, 92)
             card.moveCenter(QRectF(self.rect()).center())
-            p.setBrush(QColor("#171b24"))
-            p.setPen(QColor("#262c39"))
-            p.drawRoundedRect(card, 8, 8)
-            p.setPen(QColor("#e9ecf3"))
-            p.setFont(QFont("Segoe UI Semilight", 12))
-            p.drawText(card.adjusted(0, 8, 0, -26), Qt.AlignCenter, "No Roblox windows found.")
-            p.setPen(QColor("#8a91a6"))
+            fill = QColor(mix("#120f1f", accent_color(), 0.14))
+            fill.setAlpha(235)
+            p.setBrush(fill)
+            p.setPen(QColor(mix("#120f1f", accent_color(), 0.45)))
+            p.drawRoundedRect(card, 10, 10)
+            # small monitor above the text
+            x, y = card.center().x(), card.top() + 12
+            p.setBrush(Qt.NoBrush)
+            p.setPen(QPen(QColor(mix(accent_color(), "#ffffff", 0.25)), 2, Qt.SolidLine, Qt.RoundCap))
+            p.drawRoundedRect(QRectF(x - 11, y, 22, 15), 2, 2)
+            p.drawLine(QPointF(x, y + 16), QPointF(x, y + 20))
+            p.drawLine(QPointF(x - 6, y + 20), QPointF(x + 6, y + 20))
+            p.setPen(QColor("#f1eefb"))
+            p.setFont(QFont("Segoe UI Semibold", 10))
+            p.drawText(QRectF(card.left(), card.top() + 39, card.width(), 24), Qt.AlignCenter,
+                       "No Roblox windows found")
+            p.setPen(QColor("#aaa3c2"))
             p.setFont(QFont("Segoe UI", 8))
-            p.drawText(card.adjusted(0, 32, 0, -6), Qt.AlignCenter, "Launch an account and its window appears here.")
+            p.drawText(QRectF(card.left(), card.top() + 63, card.width(), 20), Qt.AlignCenter,
+                       "Launch an account and its window appears here.")
+
+    def backdrop(self, p):
+        # dark panel with soft waves in the accent color
+        accent = accent_color()
+        frame = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        shape = QPainterPath()
+        shape.addRoundedRect(frame, 12, 12)
+        p.save()
+        p.setClipPath(shape)
+        p.fillPath(shape, QColor(mix("#07060d", accent, 0.07)))
+        w, h = float(self.width()), float(self.height())
+
+        def tint(alpha):
+            color = QColor(accent)
+            color.setAlpha(alpha)
+            return color
+
+        # height at the left edge, two curve points, height at the right edge, strength
+        for y0, c1, c2, y1, alpha in ((0.45, 0.15, 1.05, 0.80, 75), (0.70, 0.35, 1.10, 0.92, 55),
+                                      (1.05, 1.15, 0.30, 0.40, 45)):
+            top = QPainterPath(QPointF(0, h * y0))
+            top.cubicTo(w * 0.25, h * c1, w * 0.60, h * c2, w, h * y1)
+            body = QPainterPath(top)
+            body.lineTo(w, h)
+            body.lineTo(0, h)
+            body.closeSubpath()
+            fade = QLinearGradient(0, h * 0.3, 0, h)
+            fade.setColorAt(0, tint(alpha))
+            fade.setColorAt(1, tint(0))
+            p.fillPath(body, fade)
+            edge = QLinearGradient(0, 0, w, 0)
+            edge.setColorAt(0, tint(0))
+            edge.setColorAt(0.2, tint(alpha * 2))
+            edge.setColorAt(0.55, tint(alpha // 3))
+            edge.setColorAt(0.85, tint(alpha * 2))
+            edge.setColorAt(1, tint(0))
+            p.strokePath(top, QPen(QBrush(edge), 1.2))
+        p.restore()
+        p.setBrush(Qt.NoBrush)
+        p.setPen(QPen(tint(90), 1))
+        p.drawPath(shape)
 
     def empty_grid(self, p):
         # dashed places of the grid, shown while there are no windows (as in the original)
@@ -4443,7 +5333,7 @@ class LayoutPreview(QWidget):
         state = SimpleNamespace(settings={"layout": cfg}, lay_cur_mon=lambda: mon, lay_acts=self.acts,
                                 lay_geo=(g.left(), g.top(), g.right(), g.bottom()))
         p.setBrush(Qt.NoBrush)
-        p.setPen(QPen(QColor(mix("#0b0d12", accent_color(), 0.3)), 1, Qt.DashLine))
+        p.setPen(QPen(QColor(mix("#0b0d12", accent_color(), 0.65)), 1, Qt.DashLine))
         for x1, y1, x2, y2 in lay_grid_rects(state):
             p.drawRoundedRect(QRectF(x1 + 1, y1 + 1, x2 - x1 - 2, y2 - y1 - 2), 6, 6)
 
@@ -4529,6 +5419,20 @@ class LayoutPreview(QWidget):
         self.update()
 
 
+class PresetList(QListWidget):
+    # one shared backdrop behind all preset cards, the same waves as the Layout preview
+    def paintEvent(self, event):
+        p = QPainter(self.viewport())
+        p.setRenderHint(QPainter.Antialiasing)
+        LayoutPreview.backdrop(self.viewport(), p)
+        p.end()
+        super().paintEvent(event)
+
+    def scrollContentsBy(self, dx, dy):
+        super().scrollContentsBy(dx, dy)
+        self.viewport().update()
+
+
 class PresetDelegate(QStyledItemDelegate):
     def __init__(self, window):
         super().__init__(window)
@@ -4546,8 +5450,9 @@ class PresetDelegate(QStyledItemDelegate):
         p.setPen(Qt.NoPen)
         p.setBrush(QColor("#07080c"))
         p.drawRoundedRect(card.translated(0, 3), 14, 14)
-        p.setBrush(QColor(mix("#171b24", accent_color(), 0.2) if picked else "#171b24"))
-        p.setPen(QColor(accent_color() if picked else "#262c39"))
+        p.setBrush(glass(mix("#11121a", accent_color(), 0.28 if picked else 0.13)))
+        hover = bool(option.state & QStyle.State_MouseOver)
+        p.setPen(QColor(accent_color() if picked or hover else mix("#262c39", accent_color(), 0.5)))
         p.drawRoundedRect(card, 14, 14)
 
         thumb = QRect(card.left() + 14, card.top() + 16, 64, 64)
@@ -4570,19 +5475,29 @@ class PresetDelegate(QStyledItemDelegate):
         bold.setBold(True)
         p.setFont(bold)
         p.setPen(QColor("#e9ecf3"))
-        p.drawText(QRect(left, card.top() + 10, card.width() - 270, 24), Qt.AlignVCenter,
-                   p.fontMetrics().elidedText(preset["name"], Qt.ElideRight, card.width() - 270))
+        p.drawText(QRect(left, card.top() + 10, card.width() - 440, 24), Qt.AlignVCenter,
+                   p.fontMetrics().elidedText(preset["name"], Qt.ElideRight, card.width() - 440))
         p.setFont(option.font)
-        p.setPen(QColor(mix(accent_color(), "#ffffff", 0.45)))
-        p.drawText(card.adjusted(0, 12, -14, 0), Qt.AlignRight | Qt.AlignTop,
+        info = QRect(card.right() - 420, card.top() + 24, 190, 24)
+        p.setFont(bold)
+        p.setPen(QColor("#e9ecf3"))
+        p.drawText(info, Qt.AlignRight | Qt.AlignVCenter,
                    "%d account(s)" % len(ids) if ids else "selected accounts")
-        p.setPen(QColor("#8a91a6"))
+        p.setFont(option.font)
+        p.setPen(QColor("#a2a9bd"))
         saved = preset.get("saved")
-        p.drawText(card.adjusted(0, 34, -14, 0), Qt.AlignRight | Qt.AlignTop,
-                   time.strftime("%Y-%m-%d %H:%M", time.localtime(saved)) if saved else "-")
+        date = time.strftime("%Y-%m-%d %H:%M", time.localtime(saved)) if saved else "-"
+        line = info.translated(0, 28)
+        p.drawText(line, Qt.AlignRight | Qt.AlignVCenter, date)
+        cal = QRect(line.right() - p.fontMetrics().horizontalAdvance(date) - 20, line.center().y() - 6, 12, 12)
+        p.setBrush(Qt.NoBrush)
+        p.drawRoundedRect(cal, 2, 2)
+        p.drawLine(cal.left(), cal.top() + 4, cal.right(), cal.top() + 4)
+        for dx in (3, 9):
+            p.drawLine(cal.left() + dx, cal.top() - 2, cal.left() + dx, cal.top() + 1)
 
         names = {a["id"]: a["name"] for a in self.window.accounts}
-        fit = max(1, (card.right() - left - 40) // 20)
+        fit = max(1, (card.right() - left - 470) // 20)
         for k, uid in enumerate(ids[:fit]):
             face = QRect(left + k * 20, card.top() + 56, 28, 28)
             circle = QPainterPath()
@@ -4769,7 +5684,7 @@ class LayoutKeeper:
 
 
     def __init__(self, window):
-        self.window, self.lay_home = window, {}
+        self.window, self.lay_home, self.lay_cells = window, {}, {}
 
     settings = property(lambda self: {"layout": self.window.lay_cfg})
     stopping = property(lambda self: self.window.closing.is_set())
@@ -4799,6 +5714,28 @@ class LayoutKeeper:
         self.window.windows()
         self.window.show_window_list()
 
+    def lay_away(self, w, area):
+        # minimized, maximized or full screen: where the window is now says nothing about its cell
+        x, y, width, height = w["rect"]
+        full = width >= (area[2] - area[0]) * 0.97 and height >= (area[3] - area[1]) * 0.97
+        return bool(w["iconic"] or w["hwnd"] in self.lay_big or _WU.IsZoomed(w["hwnd"]) or full)
+
+    def lay_busy(self, wins, area):
+        # the places taken by these windows; a window that is away still holds its own cell
+        busy = []
+        for w in wins:
+            hwnd, cell = w["hwnd"], self.lay_cells.get(w["hwnd"])
+            if self.lay_away(w, area):
+                cell = cell or self.lay_home.get(hwnd) or self.lay_big.get(hwnd, {}).get("rect")
+            else:
+                # remember a window the user dragged; a wrong size means Roblox moved it by itself
+                if cell is None or (abs(cell[2] - w["rect"][2]) <= 2 and abs(cell[3] - w["rect"][3]) <= 2):
+                    self.lay_cells[hwnd] = w["rect"]
+                cell = w["rect"]
+            if cell:
+                busy.append(cell)
+        return busy
+
     def lay_arrange_work(self, only=None, subset=None, keep_min=False):
         # subset = keys of the windows that really change their cell: only those are touched
         # keep_min = minimized windows are moved in the background and stay minimized
@@ -4817,21 +5754,24 @@ class LayoutKeeper:
                 targets = [t for t in targets if t[0]["key"] in subset]
             elif only is not None and cfg["size_mode"] == "custom":
                 new = [w for w in wins if w["hwnd"] in only]
-                busy = [self.lay_home[w["hwnd"]] if w["iconic"] and w["hwnd"] in self.lay_home else w["rect"]
-                        for w in wins if w["hwnd"] not in only and (not w["iconic"] or w["hwnd"] in self.lay_home)]
+                busy = self.lay_busy([w for w in wins if w["hwnd"] not in only], area)
                 targets = list(zip(new, pick_free_cells(area, cfg, busy, len(new))))
             bad, errs = [], set()
             placed = 0
             for w, r in targets:
                 placed += 1
+                self.lay_cells[w["hwnd"]] = r
                 st = self.lay_big.get(w["hwnd"])
                 if st:
                     st["rect"] = r        # an F11 window keeps its size; F11 will bring it back to this cell
                     continue
+                old = only is not None and w["hwnd"] not in only
+                if old and _WU.IsZoomed(w["hwnd"]):
+                    continue
                 hidden = w["hwnd"] in self.lay_home and w["iconic"]
                 if hidden:
                     self.lay_home[w["hwnd"]] = r      # it comes back into this cell when it is restored
-                got, err = place_window(w["hwnd"], r, cfg, self.lay_orig, keep_min or hidden)
+                got, err = place_window(w["hwnd"], r, cfg, self.lay_orig, keep_min or hidden or (old and w["iconic"]))
                 if err:
                     errs.add(err)
                 if got:
@@ -4864,7 +5804,7 @@ class LayoutKeeper:
                     for w, r in zip(wins, rects):
                         hwnd = w["hwnd"]
                         size = (w["rect"][2], w["rect"][3])
-                        if w["iconic"] or hwnd in self.lay_big or (
+                        if w["iconic"] or hwnd in self.lay_big or _WU.IsZoomed(hwnd) or (
                                 abs(size[0] - r[2]) <= 2 and abs(size[1] - r[3]) <= 2):
                             pending.pop(hwnd, None)
                             stuck.pop(hwnd, None)
@@ -4878,11 +5818,11 @@ class LayoutKeeper:
                         pending.pop(hwnd, None)
                         due.append((w, r))
                     if due and cfg["size_mode"] == "custom":
-                        busy = [self.lay_home[w["hwnd"]] if w["iconic"] and w["hwnd"] in self.lay_home else w["rect"]
-                                for w in wins if w["hwnd"] not in off and (not w["iconic"] or w["hwnd"] in self.lay_home)]
+                        busy = self.lay_busy([w for w in wins if w["hwnd"] not in off], area)
                         cells = pick_free_cells(area, cfg, busy, len(due))
                         due = [(w, c) for (w, _r), c in zip(due, cells)]
                     for w, r in due:
+                        self.lay_cells[w["hwnd"]] = r
                         got, _err = place_window(w["hwnd"], r, cfg, self.lay_orig, False)
                         if got:
                             stuck[w["hwnd"]] = got    # Roblox refuses this size: do not fight it on every check
@@ -5268,6 +6208,47 @@ class ResizeWatch(QWidget):
         self.resized.emit(event.size().width())
 
 
+class ModeCard(QAbstractButton):
+    # Selectable destination card, behaves like a radio button
+    def __init__(self, title, hint):
+        super().__init__()
+        self.title, self.hint = title, hint
+        self.setCheckable(True)
+        self.setAutoExclusive(True)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.setAccessibleName(title)
+
+    def sizeHint(self):
+        return QSize(150, 64)
+
+    def minimumSizeHint(self):
+        return QSize(110, 64)
+
+    def paintEvent(self, _event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        accent = QColor(accent_color())
+        fill = QColor(accent) if self.isChecked() else QColor(255, 255, 255)
+        fill.setAlpha(55 if self.isChecked() else 18 if self.underMouse() else 8)
+        edge = accent if self.isChecked() or self.hasFocus() else QColor(255, 255, 255, 32)
+        p.setPen(QPen(edge, 2))
+        p.setBrush(fill)
+        p.drawRoundedRect(QRectF(self.rect()).adjusted(1, 1, -1, -1), 12, 12)
+        width = self.width() - 20
+        font = QFont(self.font())
+        font.setBold(True)
+        font.setPointSizeF(9.5)
+        p.setFont(font)
+        p.setPen(QColor("#f1eefb"))
+        p.drawText(QRect(12, 6, width, 32), Qt.AlignLeft | Qt.AlignVCenter | Qt.TextWordWrap, self.title)
+        font.setBold(False)
+        font.setPointSizeF(8)
+        p.setFont(font)
+        p.setPen(QColor("#aaa3c2"))
+        p.drawText(QRect(12, 38, width, 24), Qt.AlignLeft | Qt.AlignTop | Qt.TextWordWrap, self.hint)
+
+
 class Window(QWidget):
     def __init__(self):
         super().__init__()
@@ -5280,6 +6261,8 @@ class Window(QWidget):
         self.bus = Bus()
         self.wheel_guard = WheelGuard(self)
         QApplication.instance().installEventFilter(self.wheel_guard)
+        self.wrap_guard = WrapGuard(self)
+        QApplication.instance().installEventFilter(self.wrap_guard)
         self.bus.run.connect(lambda fn: fn())
         self.icons, self.presence, self.wanted, self.tries, self.away = {}, {}, {}, {}, {}
         self.closing = threading.Event()
@@ -5299,17 +6282,21 @@ class Window(QWidget):
             w.setStyleSheet(style)
             return w
 
-        head = panel()
+        head = QWidget()
         outer.addWidget(head)
         top = QHBoxLayout(head)
-        top.setContentsMargins(20, 15, 20, 15)
+        top.setContentsMargins(0, 0, 0, 0)
+        top.setSpacing(12)
+        brand = QFrame(objectName="card")
+        brand_line = QHBoxLayout(brand)
+        brand_line.setContentsMargins(14, 10, 18, 10)
         logo = label("A", "logo")
         logo.setFixedSize(38, 38)
         logo.setAlignment(Qt.AlignCenter)
-        top.addWidget(logo)
-        top.addWidget(label("<span style='font:14pt \"Segoe UI Semibold\"'>Account Manager</span><br>"
+        brand_line.addWidget(logo)
+        brand_line.addWidget(label("<span style='font:14pt \"Segoe UI Semibold\"'>Account Manager</span><br>"
                             "<span style='font-size:8pt;color:#a9c0ff'>by fi6ka</span>"))
-        top.addSpacing(10)
+        top.addWidget(brand)
         self.stats, self.stat_cards = {}, []
         for key, title, mark in (("run", "Running", ""), ("cpu", "Roblox CPU", ""), ("mem", "Roblox memory", "")):
             card = QFrame(objectName="statcard")
@@ -5325,10 +6312,12 @@ class Window(QWidget):
             top.addWidget(card, 1)
         self.badge = QLabel()
         self.badge.setAlignment(Qt.AlignCenter)
-        status = QVBoxLayout()
-        status.addWidget(self.badge, 0, Qt.AlignRight)
-        status.addWidget(label("Launch Roblox only from this app.", "dim"), 0, Qt.AlignRight)
-        top.addLayout(status)
+        status_card = QFrame(objectName="card")
+        status = QVBoxLayout(status_card)
+        status.setContentsMargins(14, 8, 14, 8)
+        status.addWidget(self.badge, 0, Qt.AlignHCenter)
+        status.addWidget(label("Launch Roblox only from this app.", "dim"), 0, Qt.AlignHCenter)
+        top.addWidget(status_card)
         self.macro = None
         split = QSplitter(Qt.Horizontal, childrenCollapsible=False)
         split.setHandleWidth(10)
@@ -5388,12 +6377,26 @@ class Window(QWidget):
         tabs.setMovable(False)
         tabs.tabBar().setExpanding(False)
         side.addWidget(tabs, 1)
-        side.addWidget(QLabel("Activity log (everything the app does is written here)", objectName="dim"))
+        log_toggle = QToolButton(objectName="logtoggle", checkable=True)
+        log_toggle.setText("Activity log (everything the app does is written here)")
+        log_toggle.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        log_toggle.setCursor(Qt.PointingHandCursor)
+        side.addWidget(log_toggle)
         self.logbox = QPlainTextEdit(readOnly=True)
         self.logbox.setObjectName("log")
         self.logbox.setFixedHeight(118)
         self.logbox.setMaximumBlockCount(500)
         side.addWidget(self.logbox)
+
+        def show_log(visible):
+            log_toggle.setArrowType(Qt.DownArrow if visible else Qt.RightArrow)
+            self.logbox.setVisible(visible)
+
+        log_open = bool(load_settings().get("log_open", True))
+        log_toggle.setChecked(log_open)
+        show_log(log_open)
+        log_toggle.toggled.connect(show_log)
+        log_toggle.toggled.connect(lambda visible: self.save_value(None, "log_open", visible))
         split.setSizes([390, 930])
         split.setStretchFactor(1, 1)
         self.build_launch(tabs)
@@ -5406,6 +6409,7 @@ class Window(QWidget):
         self.build_extra_tab(tabs)
         self.build_webhook_tab(tabs)
         self.build_settings_tab(tabs)
+        self.build_appearance_tab(tabs)
         self.build_help_tab(tabs)
         threading.Thread(target=self.throttle_loop, daemon=True).start()
         threading.Thread(target=self.afk_loop, daemon=True).start()
@@ -5424,6 +6428,7 @@ class Window(QWidget):
                 previous[0] = i
         tabs.currentChanged.connect(switched)
         tabs.setCurrentIndex(next(i for i in range(tabs.count()) if tabs.tabText(i) == "Launch"))
+        side.insertWidget(0, TabStrip(tabs))
         self.build_tray()
         self.hub.start()
         if self.options()["check_logins"]:
@@ -5454,8 +6459,10 @@ class Window(QWidget):
 
     # ----- launch -----
     def build_launch(self, tabs):
-        page = QWidget()
+        page = ResizeWatch()
         root = QVBoxLayout(page)
+        root.setContentsMargins(10, 6, 10, 10)
+        page.setMinimumWidth(300)    # lets the scroll area shrink the page so the layout can reflow
         scroll = QScrollArea(widgetResizable=True, frameShape=QFrame.NoFrame)
         scroll.setWidget(page)
         tabs.addTab(scroll, "Launch")
@@ -5463,76 +6470,143 @@ class Window(QWidget):
         saved = self.settings.get("launch") or {}
         self.procs, self.stop_flag, self.launching = {}, threading.Event(), False
 
-        def heading(layout, text, color="#8a91a6"):
-            label = QLabel(text, wordWrap=True)
-            label.setStyleSheet("color: %s" % color)
-            layout.addWidget(label)
-            return label
+        root.addWidget(page_header("Launch", "Choose where to send the selected accounts.", 0))
+        root.addSpacing(4)
 
-        def button(line, text, slot):
-            b = QPushButton(text)
-            b.clicked.connect(lambda _=False: slot())
-            line.addWidget(b)
+        body = QBoxLayout(QBoxLayout.LeftToRight)
+        body.setSpacing(18)
+        root.addLayout(body)
+        left = QVBoxLayout()
+        left.setSpacing(14)
+        body.addLayout(left, 1)
 
-        title = QLabel("Launch / Join", objectName="title")
-        root.addWidget(title)
-        bar = QFrame()
-        bar.setFixedSize(36, 3)
-        bar.setStyleSheet("background: %s; border-radius: 1px" % accent_color())
-        root.addWidget(bar)
-        heading(root, "Choose where the selected accounts go, then press Launch.")
-        self.sel_label = heading(root, "No accounts selected", "#35c46f")
-        self.list.itemSelectionChanged.connect(self.show_selection)
-        root.addSpacing(6)
-        root.addWidget(QLabel("Where should they go?", objectName="section"))
         self.radios = {}
         self.values = {"game": str(saved.get("place", "")), "private": str(saved.get("private", "")),
                        "player": str(saved.get("player", ""))}
+        cards = QGridLayout()
+        cards.setSpacing(10)
+        for key, title, hint in (("game", "Join a game", "Any public server"),
+                                 ("server", "Specific server", "By Job ID"),
+                                 ("private", "Private server", "VIP server link"),
+                                 ("player", "Follow a player", "By username")):
+            self.radios[key] = ModeCard(title, hint)
+            cards.addWidget(self.radios[key], 0, len(self.radios) - 1)
+        left.addLayout(cards)
 
-        def radio(key, text, hint):
-            self.radios[key] = QRadioButton(text)
-            root.addWidget(self.radios[key])
-            note = QLabel(hint, objectName="dim")
-            note.setContentsMargins(22, 0, 0, 0)
-            root.addWidget(note)
+        form_card = QFrame(objectName="card")
+        form = QVBoxLayout(form_card)
+        form.setContentsMargins(14, 12, 14, 12)
+        form.setSpacing(8)
+        form_card.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Minimum)
+        left.addWidget(form_card)
+        left.addStretch(1)
 
-        def line_with(label, widget, key):
+        def field(text, widget, extra=()):
+            box = QWidget()
+            col = QVBoxLayout(box)
+            col.setContentsMargins(0, 0, 0, 0)
+            col.setSpacing(6)
+            col.addWidget(QLabel(text, objectName="dim"))
             line = QHBoxLayout()
-            name = QLabel(label)
-            name.setIndent(22)
-            name.setFixedWidth(140)
-            line.addWidget(name)
+            line.setSpacing(10)
+            widget.setMaximumWidth(16777214)
+            widget.setProperty("wide", True)
+            widget.setMinimumHeight(32)
             line.addWidget(widget, 1)
-            root.addLayout(line)
-            # typing into a field selects its mode, as in the original
-            edit = widget.lineEdit() if isinstance(widget, QComboBox) else widget
-            edit.textEdited.connect(lambda _: self.mode_key() in (("game", "server") if key == "game" else (key,))
-                                    or self.radios[key].setChecked(True))
-            return line
+            for title, slot in extra:
+                b = QPushButton(title)
+                b.setProperty("wide", True)
+                b.setMinimumHeight(32)
+                b.clicked.connect(lambda _=False, f=slot: f())
+                line.addWidget(b)
+            col.addLayout(line)
+            form.addWidget(box)
+            box.setVisible(False)
+            return box
 
-        radio("game", "Join a game", "Roblox picks any public server, like the normal Play button.")
         self.place = QComboBox(editable=True, insertPolicy=QComboBox.NoInsert)
-        self.place.setMinimumContentsLength(10)
+        self.place.setMinimumContentsLength(8)
         self.place.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
         self.place.addItems([str(x) for x in self.settings.get("recent_places") or []])
         self.place.setCurrentText(self.values["game"])
         self.place.currentTextChanged.connect(lambda t: self.values.update(game=t))
-        button(line_with("Place ID or link", self.place, "game"), "Search game...", self.search_game)
+        self.job = QLineEdit(saved.get("job", ""), placeholderText="Empty = random server")
+        private = QLineEdit(self.values["private"])
+        private.textChanged.connect(lambda t: self.values.update(private=t))
+        player = QLineEdit(self.values["player"])
+        player.textChanged.connect(lambda t: self.values.update(player=t))
+        boxes = [
+            (field("Place ID or link", self.place, (("Search game...", self.search_game),)),
+             ("game", "server")),
+            (field("Job ID", self.job, (("Random", self.pick_random), ("Pick server...", self.pick_server))),
+             ("server",)),
+            (field("Private server link", private), ("private",)),
+            (field("Username", player), ("player",))]
 
-        radio("server", "Join a specific server",
-              "Put accounts into one exact server (Job ID). Leave empty to pick a random one.")
-        self.job = QLineEdit(saved.get("job", ""))
-        line = line_with("Job ID", self.job, "server")
-        button(line, "Random", self.pick_random)
-        button(line, "Pick server...", self.pick_server)
+        summary = QFrame(objectName="card")
+        side = QVBoxLayout(summary)
+        side.setContentsMargins(14, 12, 14, 12)
+        side.setSpacing(8)
+        side.addWidget(QLabel("Ready to launch", objectName="section"))
 
-        for key, title, hint, label in (
-                ("private", "Join a private server", "Join a VIP / private server.", "Private server link"),
-                ("player", "Follow a player", "Join the server a friend or any player is currently in.", "Username")):
-            radio(key, title, hint)
-            field = QLineEdit(self.values[key])
-            field.textChanged.connect(lambda t, k=key: self.values.update({k: t}))
-            line_with(label, field, key)
+        def info(text):
+            line = QHBoxLayout()
+            line.addWidget(QLabel(text, objectName="dim"))
+            line.addStretch(1)
+            value = QLabel()
+            line.addWidget(value)
+            side.addLayout(line)
+            return value
+
+        self.sel_label = info("Accounts")
+        self.dest_label = info("Destination")
+        self.warn_label = QLabel(wordWrap=True)
+        self.warn_label.setTextFormat(Qt.PlainText)
+        self.warn_label.setStyleSheet("color: #ffc4c9; background: rgba(240, 70, 100, 40); "
+                                      "border: 1px solid #80394c; border-radius: 8px; padding: 10px")
+        side.addWidget(self.warn_label)
+        self.relogin_button = QPushButton("Log in again")
+        self.launch_button = QPushButton(objectName="accent")
+        for b, slot, height in ((self.relogin_button, self.relogin, 32),
+                                (self.launch_button, lambda: self.start_launch(self.selected()), 36)):
+            b.setProperty("wide", True)
+            b.setMinimumHeight(height)
+            b.clicked.connect(lambda _=False, f=slot: f())
+            side.addWidget(b)
+        holder = QVBoxLayout()
+        holder.addWidget(summary)
+        holder.addStretch(1)
+        body.addLayout(holder)
+
+        applied = {}
+
+        def arrange(width):
+            # Narrow tab: move the summary below the form
+            narrow = width < 760
+            body.setDirection(QBoxLayout.TopToBottom if narrow else QBoxLayout.LeftToRight)
+            summary.setMinimumWidth(0 if narrow else 270)
+            summary.setMaximumWidth(16777215 if narrow else 270)
+            # Four cards in a row do not fit a small tab: make it 2 x 2
+            columns = 2 if width < 600 else 4
+            if applied.get("columns") != columns:
+                applied["columns"] = columns
+                for i, card in enumerate(self.radios.values()):
+                    cards.removeWidget(card)
+                    cards.addWidget(card, i // columns, i % columns)
+                for i in range(4):
+                    cards.setColumnStretch(i, 1 if i < columns else 0)
+        page.resized.connect(arrange)
+        arrange(1000)
+        self.list.itemSelectionChanged.connect(self.show_selection)
+
+        def mode_changed(on):
+            if not on:
+                return
+            for box, modes in boxes:
+                box.setVisible(self.mode_key() in modes)
+            self.show_selection()
+        for card_button in self.radios.values():
+            card_button.toggled.connect(mode_changed)
 
         self.radios.get(saved.get("mode"), self.radios["game"]).setChecked(True)
         self.delay = QLineEdit(str(self.settings.get("delay", 8)))    # shown in Settings
@@ -5554,8 +6628,20 @@ class Window(QWidget):
         return next(k for k, r in self.radios.items() if r.isChecked())
 
     def show_selection(self):
-        n = len(self.list.selectedItems())
-        self.sel_label.setText("%d account(s) selected" % n if n else "No accounts selected")
+        accs = self.selected()
+        bad = [a for a in accs if a["id"] in self.invalid]
+        self.sel_label.setText("%d selected" % len(accs))
+        self.dest_label.setText({"game": "Public server", "server": "Specific server",
+                                 "private": "Private server", "player": "Follow player"}[self.mode_key()])
+        names = ", ".join(a["name"] for a in bad[:3]) + ("..." if len(bad) > 3 else "")
+        self.warn_label.setText("Invalid cookie: %s. Log in again." % names)
+        self.warn_label.setVisible(bool(bad))
+        self.relogin_button.setVisible(bool(bad))
+        # relogin works with exactly one selected account
+        self.relogin_button.setEnabled(len(accs) == 1)
+        self.launch_button.setText("Launch %d account%s" % (len(accs), "" if len(accs) == 1 else "s")
+                                   if accs else "Select accounts")
+        self.launch_button.setEnabled(len(bad) < len(accs))
 
     # ----- game search and server picker -----
     def use_server(self, server):
@@ -5763,9 +6849,13 @@ class Window(QWidget):
             form.addRow(box)
 
         def number(key, title, low, high):
-            spin = QSpinBox(minimum=low, maximum=high, value=int(opts[key]))
+            spin = NumBox(minimum=low, maximum=high, value=int(opts[key]))
             spin.valueChanged.connect(lambda v: self.save_option(key, v))
             form.addRow(title, spin)
+
+        def period(key, title, low, high):
+            form.addRow(title, UnitBox(int(opts[key]), low, high, TIME_SEC,
+                                       lambda v: self.save_option(key, int(v))))
 
         def choice(key, title, labels):
             box = QComboBox()
@@ -5801,32 +6891,20 @@ class Window(QWidget):
 
         heading("Accounts")
         check("show_status", "Show online / in-game status")
-        number("status_every", "Update statuses every, sec", 5, 3600)
+        period("status_every", "Update statuses every", 5, 3600)
         check("check_logins", "Check all saved logins when the app starts")
 
         heading("Automation")
         form.addRow(self.relaunch)
-        number("watch_every", "Check clients every, sec", 5, 3600)
+        period("watch_every", "Check clients every", 5, 3600)
         check("relaunch_left", "Relaunch if it left the game (needs auto relaunch)")
         check("crash_breaker", "Stop after several failed relaunches")
         number("give_up", "Relaunch attempts", 1, 50)
         choice("afk_action", "Anti-AFK action", AFK_LABELS)
         check("afk_lock", "Block your input while Anti-AFK works")
 
-        heading("Appearance")
+        heading("Window")
         check("qt_tray", "Close button hides to tray")
-        swatches = QHBoxLayout()
-        for color in ACCENTS:
-            b = QPushButton()
-            b.setFixedSize(26, 26)
-            b.setProperty("swatch", True)
-            b.setStyleSheet("background: %s; border-radius: 13px; padding: 0;" % color)
-            b.clicked.connect(lambda _=False, c=color: self.set_accent(c))
-            swatches.addWidget(b)
-        swatches.addStretch(1)
-        form.addRow(swatches)
-        button("Palette...", self.pick_color)
-        button("Reset look", lambda: self.set_accent(ACCENTS[0]))
 
     def save_option(self, key, value):
         self.save_value("opts", key, value)
@@ -5841,34 +6919,193 @@ class Window(QWidget):
             self.stop_all()
             QTimer.singleShot(1500, self.restart_multi)
 
-    def preview_accent(self, color):
-        LOOK["accent"] = color
-        if not hasattr(self, "accent_timer"):
-            self.accent_timer = QTimer(self, singleShot=True, interval=50)
-            self.accent_timer.timeout.connect(self.repaint_accent)
-        if not self.accent_timer.isActive():
-            self.accent_timer.start()
+    def build_appearance_tab(self, tabs):
+        page = QWidget()
+        col = QVBoxLayout(page)
+        col.setSpacing(8)
+        scroll = QScrollArea(widgetResizable=True, frameShape=QFrame.NoFrame)
+        scroll.setWidget(page)
+        tabs.addTab(scroll, "Appearance")
 
-    def repaint_accent(self):
+        col.addWidget(QLabel("Theme", objectName="section"))
+        grid = QGridLayout()
+        grid.setSpacing(8)
+        self.theme_tiles = []
+        for i, (key, title, _accent, colors) in enumerate(THEMES):
+            tile = ThemeTile(key, title, colors)
+            tile.clicked.connect(lambda _=False, k=key: self.set_theme(k))
+            grid.addWidget(tile, i // 4, i % 4)
+            self.theme_tiles.append(tile)
+        grid.setColumnStretch(4, 1)
+        col.addLayout(grid)
+
+        col.addWidget(QLabel("Custom color", objectName="section"))
+        picker = QHBoxLayout()
+        self.sv_area, self.hue_bar = ColorArea(), ColorArea(hue_only=True)
+        self.sv_area.changed.connect(lambda *_: self.picked_color())
+        self.hue_bar.changed.connect(lambda *_: self.picked_color())
+        picker.addWidget(self.sv_area)
+        picker.addWidget(self.hue_bar)
+        picker.addStretch(1)
+        col.addLayout(picker)
+        row = QHBoxLayout()
+        self.color_dot = QFrame()
+        self.color_dot.setFixedSize(30, 30)
+        self.hex_field = QLineEdit()
+        self.hex_field.setMaximumWidth(110)
+        self.hex_field.editingFinished.connect(self.typed_color)
+        copy = QPushButton("Copy")
+        copy.clicked.connect(lambda _=False: QApplication.clipboard().setText(self.hex_field.text()))
+        for w in (self.color_dot, self.hex_field, copy):
+            row.addWidget(w)
+        row.addStretch(1)
+        col.addLayout(row)
+
+        self.look_sliders = {}
+
+        def slider(key, title, low, high):
+            line = QHBoxLayout()
+            name = QLabel(title)
+            name.setFixedWidth(120)
+            bar = QSlider(Qt.Horizontal, minimum=low, maximum=high)
+            bar.setFixedWidth(200)
+            value = QLabel()
+            bar.valueChanged.connect(lambda v: value.setText("%d%%" % v))
+            bar.valueChanged.connect(lambda v: self.change_look(**{key: v}))
+            for w in (name, bar, value):
+                line.addWidget(w)
+            line.addStretch(1)
+            col.addLayout(line)
+            self.look_sliders[key] = (bar, value)
+
+        slider("intensity", "Accent intensity", 20, 100)
+
+        col.addWidget(QLabel("Background", objectName="section"))
+        self.bg_box = QComboBox()
+        for key, title in (("theme", "Theme wallpaper"), ("image", "My picture"), ("none", "Solid dark")):
+            self.bg_box.addItem(title, key)
+        self.bg_box.activated.connect(lambda _: self.pick_background())
+        choose = QPushButton("Choose picture...")
+        choose.clicked.connect(lambda _=False: self.pick_image())
+        row = QHBoxLayout()
+        row.addWidget(self.bg_box)
+        row.addWidget(choose)
+        row.addStretch(1)
+        col.addLayout(row)
+        slider("glass", "Panel opacity", 25, 100)
+        slider("dim", "Background dim", 0, 85)
+
+        reset = QPushButton("Reset look")
+        reset.clicked.connect(lambda _=False: self.reset_look())
+        col.addWidget(reset, 0, Qt.AlignLeft)
+        col.addStretch(1)
+
+        self.look = load_look()
+        self.look_timer = QTimer(self, singleShot=True, interval=120)
+        self.look_timer.timeout.connect(self.apply_look)
+        self.sync_look()
+
+    def sync_look(self):
+        # put the saved values into the controls without firing their signals
+        for key, (bar, value) in self.look_sliders.items():
+            bar.blockSignals(True)
+            bar.setValue(int(self.look[key]))
+            bar.blockSignals(False)
+            value.setText("%d%%" % bar.value())
+        self.bg_box.setCurrentIndex(max(0, self.bg_box.findData(self.look["background"])))
+        self.sync_color()
+
+    def sync_color(self, move=True):
+        c = QColor(self.look["base"])
+        if move:
+            hue = max(0.0, c.hsvHueF())
+            self.hue_bar.y = self.sv_area.hue = hue
+            self.sv_area.x, self.sv_area.y = c.hsvSaturationF(), 1 - c.valueF()
+        self.sv_area.update()
+        self.hue_bar.update()
+        self.hex_field.setText(c.name().upper())
+        self.color_dot.setStyleSheet("background: %s; border-radius: 15px;" % c.name())
+        for tile in self.theme_tiles:
+            tile.setChecked(tile.key == self.look["theme"])
+            tile.update()
+
+    def change_look(self, **values):
+        self.look.update(values)
+        self.look_timer.start()
+
+    def apply_look(self):
+        look = self.look
+        self.save_value(None, "accent", look["base"])
+        self.save_value(None, "look", {k: look[k] for k in LOOK_DEFAULTS})
+        LOOK.update(look, accent=shade_accent(look["base"], look["intensity"]))
         app = QApplication.instance()
+        # no app.setStyleSheet here: it restyles every widget and freezes the window
+        self.style_presets()
+        self.style_monitor()
+        for w in app.topLevelWidgets():
+            if w.isVisible():
+                paint_titlebar(w)
         for w in app.allWidgets():
             if w.isVisible():
                 app.skin.paint(w)
                 w.update()
 
-    def set_accent(self, color):
-        self.save_value(None, "accent", color)
-        self.preview_accent(color)
+    def set_theme(self, key):
+        accent = next(t[2] for t in THEMES if t[0] == key)
+        self.change_look(theme=key, base=accent, background="theme")
+        self.sync_look()
 
-    def pick_color(self):
-        start = load_settings().get("accent", ACCENTS[0])
-        dlg = QColorDialog(QColor(start), self)
-        dlg.currentColorChanged.connect(lambda c: self.preview_accent(c.name()))
-        if dlg.exec():
-            self.set_accent(dlg.selectedColor().name())
+    def picked_color(self):
+        self.sv_area.hue = min(self.hue_bar.y, 0.999)
+        color = QColor.fromHsvF(self.sv_area.hue, self.sv_area.x, 1 - self.sv_area.y).name()
+        self.change_look(theme="custom", base=color)
+        self.sync_color(move=False)
+
+    def typed_color(self):
+        text = self.hex_field.text().strip().lstrip("#")
+        if re.fullmatch(r"[0-9a-fA-F]{6}", text) and "#" + text.lower() != self.look["base"].lower():
+            self.change_look(theme="custom", base="#" + text.lower())
+        self.sync_color()
+
+    def pick_background(self):
+        key = self.bg_box.currentData()
+        if key == "image" and not os.path.exists(self.look["image"]):
+            self.pick_image()
         else:
-            self.preview_accent(start)
-        dlg.deleteLater()
+            self.change_look(background=key)
+
+    def pick_image(self):
+        path = QFileDialog.getOpenFileName(self, "Background picture", "", "Images (*.png *.jpg *.jpeg *.bmp *.webp)")[0]
+        if path and not QPixmap(path).isNull():
+            self.change_look(image=path, background="image")
+        self.sync_look()
+
+    def reset_look(self):
+        self.change_look(**dict(LOOK_DEFAULTS, theme="midnight", base=THEMES[0][2]))
+        self.sync_look()
+
+    def paintEvent(self, event):
+        mode = LOOK.get("background", "theme")
+        if mode == "none":
+            return
+        key = (self.width(), self.height(), mode, LOOK.get("theme"), LOOK.get("accent"),
+               LOOK.get("image"), LOOK.get("dim"), LOOK.get("intensity"))
+        if getattr(self, "wall_key", None) != key:
+            w, h = self.width(), self.height()
+            wall = QPixmap(w, h)
+            p = QPainter(wall)
+            p.setRenderHint(QPainter.Antialiasing)
+            picture = QPixmap(LOOK.get("image", "")) if mode == "image" else QPixmap()
+            if picture.isNull():
+                colors = wallpaper_colors(LOOK.get("theme"), LOOK.get("accent"))
+                paint_wallpaper(p, w, h, [shade_accent(c, LOOK.get("intensity", 100)) for c in colors])
+            else:
+                picture = picture.scaled(w, h, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)
+                p.drawPixmap((w - picture.width()) // 2, (h - picture.height()) // 2, picture)
+            p.fillRect(0, 0, w, h, QColor(0, 0, 0, round(LOOK.get("dim", 0) * 2.55)))
+            p.end()
+            self.wall, self.wall_key = wall, key
+        QPainter(self).drawPixmap(0, 0, self.wall)
 
     # ----- help -----
     def build_help_tab(self, tabs):
@@ -5909,6 +7146,20 @@ class Window(QWidget):
             self.log("All saved logins are still valid.")
 
     # ----- presets (same format as the old program) -----
+    def style_presets(self):
+        accent = accent_color()
+        self.presets_page.setStyleSheet(
+            "QFrame#presetBar { background: %s; border: 1px solid %s; border-radius: 14px; }"
+            "QLabel#presetTitle { font-size: 11pt; font-weight: bold; } QLabel#presetDim { color: #8a91a6; }"
+            "QLineEdit { border-radius: 9px; padding: 7px 10px; }"
+            "QPushButton#presetTool { background: %s; border: 1px solid %s; border-radius: 8px;"
+            " padding: 7px 12px; } QPushButton#presetTool:hover { border-color: %s; }"
+            "QPushButton#presetRun { background: %s; border: 1px solid %s; border-radius: 8px; color: #ffffff;"
+            " font-weight: bold; padding: 7px 16px; } QPushButton#presetRun:hover { background: %s; }"
+            % (mix("#11121a", accent, 0.13), mix("#262c39", accent, 0.5),
+               mix("#171b24", accent, 0.18), mix("#2d3445", accent, 0.45), accent,
+               mix("#171b24", accent, 0.75), accent, accent))
+
     def build_presets_tab(self, tabs):
         page = QWidget()
         col = QVBoxLayout(page)
@@ -5920,30 +7171,52 @@ class Window(QWidget):
         def heading(text):
             col.addWidget(QLabel("<b style='color:#a9c0ff'>%s</b>" % text))
 
-        def buttons(items):
-            line = QHBoxLayout()
-            for text, slot in items:
-                b = QPushButton(text, objectName={"Run": "accent", "Save as preset": "accent",
-                                                  "Delete": "danger"}.get(text, ""))
-                b.clicked.connect(lambda _=False, f=slot: f())
-                line.addWidget(b)
-            col.addLayout(line)
-            return line
+        def button(text, slot, name="presetTool"):
+            b = QPushButton(text, objectName=name)
+            b.setProperty("swatch", True)
+            b.clicked.connect(lambda _=False, f=slot: f())
+            return b
 
-        heading("Save what is running now")
-        line = buttons((("Save as preset", self.save_preset),))
-        self.preset_name = QLineEdit(placeholderText="Preset name")
-        line.insertWidget(0, self.preset_name, 1)
-        heading("Your presets")
-        self.presets = QListWidget()
+        accent = accent_color()
+        self.presets_page = page
+        page.setProperty("swatch", True)
+        self.style_presets()
+        bar = QFrame(objectName="presetBar")
+        row = QHBoxLayout(bar)
+        row.setContentsMargins(14, 12, 14, 12)
+        row.setSpacing(14)
+        texts = QVBoxLayout()
+        texts.addWidget(QLabel("Save what is running now", objectName="presetTitle"))
+        texts.addWidget(QLabel("Save your current setup as a preset.", objectName="presetDim"))
+        row.addLayout(texts)
+        self.preset_name = QLineEdit(placeholderText="Preset name...")
+        row.addWidget(self.preset_name, 1)
+        row.addWidget(button("Save as preset", self.save_preset, "presetRun"))
+        col.addWidget(bar)
+
+        row = QHBoxLayout()
+        row.addWidget(QLabel("Your presets", objectName="presetTitle"))
+        row.addStretch(1)
+        self.preset_search = QLineEdit(placeholderText="Search preset...")
+        self.preset_search.setFixedWidth(220)
+        self.preset_search.textChanged.connect(lambda _: self.filter_presets())
+        row.addWidget(self.preset_search)
+        sort = button("Sort", lambda: self.preset_sort_menu(sort))
+        row.addWidget(sort)
+        row.addWidget(button("+ New", lambda: self.edit_preset(None)))
+        col.addLayout(row)
+
+        self.presets = PresetList()
+        self.presets.setProperty("swatch", True)
+        self.presets.setSpacing(6)
         self.presets.setItemDelegate(PresetDelegate(self))
         self.presets.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
-        self.presets.setMinimumHeight(250)
-        self.presets.itemDoubleClicked.connect(lambda _: self.edit_preset(self.presets.currentRow()))
+        self.presets.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.presets.setMouseTracking(True)
+        self.presets.setStyleSheet("QListWidget { background: transparent; border: none; padding: 0; }")
+        self.presets.setMinimumHeight(330)
+        self.presets.itemDoubleClicked.connect(lambda _: self.edit_preset(self.preset_index()))
         col.addWidget(self.presets)
-        buttons((("Run", self.run_preset), ("New...", lambda: self.edit_preset(None)),
-                 ("Edit...", lambda: self.edit_preset(self.presets.currentRow())),
-                 ("Update", self.update_preset), ("Rename", self.rename_preset), ("Details", self.preset_details), ("Delete", self.delete_preset)))
 
         heading("Options")
         opts = self.preset_options()
@@ -5972,13 +7245,39 @@ class Window(QWidget):
         return load_settings().get("presets") or []
 
     def show_presets(self):
-        row = self.presets.currentRow()
+        keep = self.preset_index()
         presets = self.load_presets()
         self.presets.clear()
-        for preset in presets:
+        order = list(range(len(presets)))
+        sort = self.settings.get("preset_sort", "saved")
+        if sort == "name":
+            order.sort(key=lambda i: presets[i]["name"].lower())
+        elif sort == "newest":
+            order.sort(key=lambda i: -(presets[i].get("saved") or 0))
+        for i in order:
             item = QListWidgetItem(self.presets)
-            item.setData(Qt.UserRole, preset)
-        self.presets.setCurrentRow(min(row, len(presets) - 1))
+            item.setData(Qt.UserRole, presets[i])
+            item.setData(Qt.UserRole + 1, i)
+            holder = QWidget(objectName="presetHolder")
+            holder.setStyleSheet("QWidget#presetHolder { background: transparent; }")
+            line = QHBoxLayout(holder)
+            line.setContentsMargins(0, 0, 18, 0)
+            line.addStretch(1)
+            for text, tip, name, action in (("Run", "Start this preset", "presetRun", self.run_preset),
+                                            ("Edit", "Change name, picture and accounts", "presetTool",
+                                             lambda: self.edit_preset(self.preset_index())),
+                                            ("\u22ef", "More", "presetTool", None)):
+                b = QPushButton(text, objectName=name)
+                b.setToolTip(tip)
+                b.setProperty("swatch", True)
+                if text == "Run":
+                    b.setMinimumWidth(76)
+                b.clicked.connect(lambda _=False, it=item, f=action, w=b: self.preset_action(it, f, w))
+                line.addWidget(b, 0, Qt.AlignVCenter)
+            self.presets.setItemWidget(item, holder)
+            if i == keep:
+                self.presets.setCurrentItem(item)
+        self.filter_presets()
         chosen = load_settings().get("startup_preset") or ""
         self.startup.blockSignals(True)
         self.startup.clear()
@@ -5998,8 +7297,39 @@ class Window(QWidget):
             self.preset_pictures[name] = None if picture.isNull() else picture
         return self.preset_pictures[name]
 
+    def preset_index(self):
+        # place of the selected card in the saved list (the cards can be sorted differently)
+        item = self.presets.currentItem()
+        return item.data(Qt.UserRole + 1) if item else -1
+
+    def filter_presets(self):
+        wanted = self.preset_search.text().strip().lower()
+        for n in range(self.presets.count()):
+            item = self.presets.item(n)
+            item.setHidden(wanted not in item.data(Qt.UserRole)["name"].lower())
+
+    def preset_action(self, item, action, button):
+        self.presets.setCurrentItem(item)
+        if action:
+            return action()
+        menu = QMenu(self)
+        for text, slot in (("Update with what is running", self.update_preset), ("Rename", self.rename_preset),
+                           ("Details", self.preset_details), ("Delete", self.delete_preset)):
+            menu.addAction(text).triggered.connect(lambda _=False, f=slot: QTimer.singleShot(0, f))
+        menu.exec(button.mapToGlobal(QPoint(0, button.height() + 4)))
+
+    def preset_sort_menu(self, button):
+        menu = QMenu(self)
+        for key, text in (("saved", "Saved order"), ("newest", "Newest first"), ("name", "By name")):
+            a = menu.addAction(text)
+            a.setCheckable(True)
+            a.setChecked(self.settings.get("preset_sort", "saved") == key)
+            a.triggered.connect(lambda _=False, k=key: (self.save_value(None, "preset_sort", k),
+                                                        self.show_presets()))
+        menu.exec(button.mapToGlobal(QPoint(0, button.height() + 4)))
+
     def current_preset(self):
-        row, presets = self.presets.currentRow(), self.load_presets()
+        row, presets = self.preset_index(), self.load_presets()
         if 0 <= row < len(presets):
             return row, presets
         self.log("Select a preset first.")
@@ -6424,7 +7754,7 @@ class Window(QWidget):
             return box
 
         def number(title, value, low, high, save):
-            spin = QSpinBox(minimum=low, maximum=high, value=int(value))
+            spin = NumBox(minimum=low, maximum=high, value=int(value))
             spin.valueChanged.connect(save)
             form.addRow(title, spin)
             return spin
@@ -6442,8 +7772,9 @@ class Window(QWidget):
 
         heading("Anti-AFK")
         check("Anti-AFK", self.settings.get("antiafk"), lambda v: self.save_value(None, "antiafk", v))
-        number("Anti-AFK every, min", self.settings.get("afk_minutes", 10), 1, 19,
-               lambda v: self.save_value(None, "afk_minutes", v))
+        # Roblox kicks after 20 idle minutes, so no hours here
+        form.addRow("Anti-AFK every", UnitBox(float(self.settings.get("afk_minutes", 10)), 0.5, 19,
+                    [("sec", 1 / 60), ("min", 1)], lambda v: self.save_value(None, "afk_minutes", v)))
 
         heading("Efficiency mode")
         check("Efficiency mode for all Roblox clients", perf["eff_on"], keep("eff_on"),
@@ -6459,8 +7790,13 @@ class Window(QWidget):
         button("Clean memory", self.clean_now)
         check("Auto-clean when RAM is high", perf["mem_auto"], keep("mem_auto"),
               "Checks every second, cleans at most once a minute.")
-        number("Clean above, % RAM", perf["mem_pct"], 30, 99, keep("mem_pct"))
-        number("Also clean every, min (0 = off)", perf["mem_every"], 0, 1440, keep("mem_every"))
+        total = ram_info()[2]
+        form.addRow("Clean when RAM is above", UnitBox(
+            int(perf["mem_pct"]), 30, 99, [("%", 1), ("GB", 100 / total)],
+            lambda v: self.save_value("perf", "mem_pct", int(round(v))), perf.get("mem_unit", "%"), True,
+            lambda u: self.save_value("perf", "mem_unit", u)))
+        form.addRow("Also clean every (0 = off)", UnitBox(
+            int(perf["mem_every"]), 0, 1440, TIME_MIN, keep("mem_every")))
         check("Trim running programs (working sets)", perf["mem_trim"], keep("mem_trim"))
         check("Empty the system file cache", perf["mem_cache"], keep("mem_cache"), "Needs administrator rights.")
         check("Flush modified pages", perf["mem_modified"], keep("mem_modified"), "Needs administrator rights.")
@@ -6824,11 +8160,18 @@ class Window(QWidget):
 
         def number(title, key, tip):
             low, high = WH_INTS[key]
-            spin = QSpinBox(minimum=low, maximum=high, value=int(cfg[key]))
+            spin = NumBox(minimum=low, maximum=high, value=int(cfg[key]))
             spin.setToolTip(tip)
             spin.valueChanged.connect(lambda _: self.wh_timer.start())
             self.wh_fields[key] = spin.value
             form.addRow(title, spin)
+
+        def period(title, key, tip, units):
+            low, high = WH_INTS[key]
+            box = UnitBox(int(cfg[key]), low, high, units, lambda _: self.wh_timer.start())
+            box.setToolTip(tip)
+            self.wh_fields[key] = lambda: int(box.value())
+            form.addRow(title, box)
 
         def button(title, fn):
             b = QPushButton(title)
@@ -6855,7 +8198,7 @@ class Window(QWidget):
 
         heading("Status report")
         check("rep_on", "Send a status report on a timer", "A message with the status below.")
-        number("Every, minutes", "rep_min", "From 1 to 1440.")
+        period("Every", "rep_min", "From 1 minute to 24 hours.", TIME_MIN)
         check("rep_shot", "Attach screenshots to the report", "Minimized windows cannot be captured.")
         number("Max screenshots per report", "shot_max", "From 1 to 10.")
         hint("What the status shows:")
@@ -6879,7 +8222,7 @@ class Window(QWidget):
         entry("Channel ID", "channel", "The channel where the bot reads commands.")
         entry("Allowed user IDs", "allowed", "Separated by spaces or commas. Empty = all commands are ignored.")
         entry("Command prefix", "prefix", "Messages must start with this, e.g. !status")
-        number("Check every, seconds", "poll", "Lower = faster answers.")
+        period("Check every", "poll", "Lower = faster answers.", [("sec", 1)])
         check("cmd_status", "Allow !status and !accounts", "Read-only.")
         check("cmd_shot", "Allow !shot", "Anyone allowed can see your game windows.")
         check("cmd_launch", "Allow !launch", "Starts Roblox on this PC.")
@@ -7249,19 +8592,7 @@ class Window(QWidget):
             return label
 
         def heading(value):
-            line = QHBoxLayout()
-            line.setContentsMargins(0, 14, 0, 4)
-            mark, rule = QFrame(), QFrame()
-            mark.setFixedSize(6, 6)
-            mark.setStyleSheet("background: %s;" % accent)
-            rule.setFixedHeight(1)
-            rule.setStyleSheet("background: #262c39;")
-            line.addWidget(mark)
-            line.addSpacing(6)
-            line.addWidget(QLabel("<b>%s</b>" % value))
-            line.addSpacing(10)
-            line.addWidget(rule, 1)
-            col.addLayout(line)
+            col.addWidget(section_widget(value))
 
         def info(tip):
             icon = QLabel("i")
@@ -7277,9 +8608,10 @@ class Window(QWidget):
                 row.addWidget(w)
             row.addStretch(1)
             col.addLayout(row)
+            return row
 
         def spin(key, low, high):
-            w = self.spins[key] = QSpinBox(minimum=low, maximum=high, value=int(cfg[key]))
+            w = self.spins[key] = NumBox(minimum=low, maximum=high, value=int(cfg[key]))
             w.setButtonSymbols(QAbstractSpinBox.NoButtons)
             w.setFocusPolicy(Qt.StrongFocus)
             w.setFixedWidth(70)
@@ -7291,28 +8623,13 @@ class Window(QWidget):
             line(box, info(tip))
             text(note).setContentsMargins(22, 0, 0, 2)
 
-        title = QLabel("Windows & Layout", objectName="title")
-        col.addWidget(title)
-        under = QFrame()
-        under.setFixedSize(36, 3)
-        under.setStyleSheet("background: %s;" % accent)
-        col.addWidget(under)
-        text("Spread your Roblox windows over the screen.")
+        col.addWidget(page_header("Windows & Layout", "Spread your Roblox windows over the screen.", 0))
 
         heading("Preview")
         self.preview = LayoutPreview(self)
         col.addWidget(self.preview)
         self.lay_caption = text("")
         text("Drag a cell onto another one to swap those two accounts.")
-        measure = QPushButton("Re-measure")
-        measure.clicked.connect(lambda _=False: self.background(self.measure_min))
-        row = QHBoxLayout()
-        row.addWidget(QLabel("Windows can be resized freely: Roblox\u2019s minimum size is bypassed.",
-                             objectName="dim", wordWrap=True), 1)
-        row.addWidget(measure)
-        row.addWidget(info("Re-measure shows the minimum size Roblox enforces on a normal resize."))
-        col.addLayout(row)
-
         self.spins, self.checks = {}, {}
         heading("Screen")
         self.monitor = QComboBox()
@@ -7341,15 +8658,22 @@ class Window(QWidget):
         (self.custom if cfg["size_mode"] == "custom" else fit).setChecked(True)
         line(fit)
         line(self.custom, spin("w", 100, 7680), QLabel("\u00d7"), spin("h", 100, 4320), QLabel("px"),
-             info("Every window gets exactly this size. If they do not fit, they overlap evenly."))
+             info("The wanted window size. If the windows do not fit, they overlap evenly."))
+        check("snap_size", "Adjust the size to fill the screen",
+              "Only with \u2018Custom size\u2019. Off: windows get exactly the typed size.",
+              "Makes windows slightly bigger or smaller so no empty space is left.")
         text("Tip: with a custom size and columns = 0 the app fits as many windows per row as possible. "
              "Width and height unlock only with \u2018Custom size\u2019.")
         check("stretch_last", "Stretch the last row to the full width",
               "Only in \u2018Fit to the grid\u2019.", "Avoids an empty gap at the end.")
-        check("borderless", "Remove window borders", "\u2018Restore borders\u2019 brings them back.",
+        check("borderless", "Remove window borders", "Turn this off to bring them back.",
               "Cleaner grid, no title bars.")
         check("bypass_min", "Bypass Roblox\u2019s minimum window size",
               "Lets windows be smaller than Roblox normally allows.", "Needed for very small windows.")
+        measure = QPushButton("Re-measure")
+        measure.setToolTip("Shows the minimum size Roblox enforces on a normal resize.")
+        measure.clicked.connect(lambda _=False: self.background(self.measure_min))
+        line(measure).setContentsMargins(22, 0, 0, 0)
 
         heading("Automation")
         check("auto_capture", "Auto-capture new Roblox windows",
@@ -7367,24 +8691,6 @@ class Window(QWidget):
         check("hotkeys", "Enable hotkeys (F11 window size, F12 blocked)",
               "The keys work only while a Roblox window is in front.",
               "F11 full screen / smaller / layout, F12 blocked in Roblox, Ctrl+Alt+F9 arrange.")
-
-        heading("Your Roblox windows")
-        self.win_summary = text("Looking for windows...")
-        self.win_list = QListWidget()
-        self.win_list.setStyleSheet("QListWidget { background: #171b24; border: 1px solid #262c39; "
-                                    "border-radius: 14px; padding: 8px; }")
-        self.win_list.setMinimumHeight(290)
-        self.win_list.itemDoubleClicked.connect(lambda item: self.toggle_window(item.data(Qt.UserRole)))
-        col.addWidget(self.win_list)
-        text("Double-click a row to take that window out of the grid (or put it back).")
-        buttons = []
-        for label, slot in (("Arrange now", self.arrange), ("Refresh list", self.refresh_windows),
-                            ("Restore borders", self.restore_frames)):
-            b = QPushButton(label, objectName="accent" if label == "Arrange now" else "")
-            b.clicked.connect(lambda _=False, f=slot: f())
-            buttons.append(b)
-        line(*buttons, info("Arrange now puts every window in the grid. Refresh list looks for windows again. "
-                            "Restore borders gives back the title bar."))
 
         self.live_timer = QTimer(self, interval=500, singleShot=True)
         self.live_timer.timeout.connect(self.arrange)
@@ -7428,6 +8734,7 @@ class Window(QWidget):
         self.spins["w"].setEnabled(custom)
         self.spins["h"].setEnabled(custom)
         self.checks["stretch_last"].setEnabled(not custom)
+        self.checks["snap_size"].setEnabled(custom)
         self.preview.sync()
         self.lay_caption.setText("%d window(s) in the grid  -  %s" % (len(self.preview.acts), self.monitor.currentText()))
         if save:
@@ -7469,21 +8776,7 @@ class Window(QWidget):
         self.background(work)
 
     def show_window_list(self):
-        self.win_list.clear()
-        for pid in self.lay_order:
-            item = QListWidgetItem("%s   (PID %d)%s" % (
-                self.pid_name(pid), pid, "   - not in the grid" if pid in self.lay_excluded else ""))
-            item.setData(Qt.UserRole, pid)
-            self.win_list.addItem(item)
-        self.win_summary.setText("%d window(s) found, %d process(es) without a window." % (
-            len(self.lay_order), getattr(self, "lay_orphans", 0)))
         self.preview.sync()
-
-    def toggle_window(self, pid):
-        self.lay_excluded ^= {pid}
-        self.show_window_list()
-        if self.lay_cfg["live_apply"]:
-            self.arrange()
 
     def reorder_cells(self, pids):
         # pids: the grid windows in their new order; windows outside the grid keep their places
@@ -7513,13 +8806,6 @@ class Window(QWidget):
             self.log("Windows refused to move the windows (access denied). Start this app as administrator.")
         elif errs:
             self.log("Windows reported error code(s) %s while moving windows." % sorted(errs))
-
-    def restore_frames(self):
-        with self.lay_lock:
-            cfg = dict(self.layout_config(), borderless=False)
-            for _pid, hwnd in self.windows():
-                left, top, w, h = self.window_rect(hwnd)
-                place_window(hwnd, (left, top, w, h), cfg, self.lay_orig)
 
     @staticmethod
     def window_rect(hwnd):
@@ -7562,27 +8848,58 @@ class Window(QWidget):
                 place_window(hwnd, state["rect"], cfg, self.lay_orig)
 
     # ----- monitor -----
+    def style_monitor(self):
+        accent = accent_color()
+        self.monitor_box.setStyleSheet(
+            "QFrame#monBar, QFrame#monCard { background: %s; border: 1px solid %s; border-radius: 14px; }"
+            "QLabel#monName { font-size: 11pt; font-weight: bold; } QLabel#monDim { color: #8a91a6; }"
+            "QPushButton#monTool, QPushButton#monView { background: %s; border: 1px solid %s;"
+            " border-radius: 8px; padding: 6px 12px; }"
+            "QPushButton#monTool:hover, QPushButton#monView:hover { border-color: %s; }"
+            "QPushButton#monView:checked { background: %s; border-color: %s; color: #ffffff; }"
+            % (mix("#11121a", accent, 0.13), mix("#262c39", accent, 0.5),
+               mix("#171b24", accent, 0.18), mix("#2d3445", accent, 0.45), accent,
+               mix("#171b24", accent, 0.55), accent))
+
     def build_monitor_tab(self, tabs):
         page = QWidget()
         col = QVBoxLayout(page)
+        col.setSpacing(10)
         scroll = QScrollArea(widgetResizable=True, frameShape=QFrame.NoFrame)
         scroll.setWidget(page)
         tabs.addTab(scroll, "Monitor")
-        col.addWidget(QLabel("Every Roblox window, live - CPU and memory over time, preview and quick controls.",
-                             wordWrap=True))
-        row = QHBoxLayout()
-        row.addWidget(QLabel("Cards per row"))
-        self.per_row = QSpinBox(minimum=1, maximum=8, value=int(self.settings.get("mon_cols", 3)))
-        self.per_row.valueChanged.connect(self.change_per_row)
-        row.addWidget(self.per_row)
+        accent = accent_color()
+        self.monitor_box = page
+        page.setProperty("swatch", True)
+        self.style_monitor()
+        bar = QFrame(objectName="monBar")
+        row = QHBoxLayout(bar)
+        row.setContentsMargins(14, 8, 10, 8)
+        self.mon_title = QLabel(objectName="monName")
+        row.addWidget(self.mon_title)
         row.addStretch(1)
-        col.addLayout(row)
+        self.mon_view = self.settings.get("mon_view", "grid")
+        group = QButtonGroup(page)
+        for view, label in (("grid", "Grid"), ("list", "List")):
+            b = QPushButton(label, objectName="monView", checkable=True)
+            b.setProperty("swatch", True)
+            b.setChecked(view == self.mon_view)
+            b.clicked.connect(lambda _=False, v=view: self.change_monitor("mon_view", v))
+            group.addButton(b)
+            row.addWidget(b)
+        options = QPushButton("Filter", objectName="monTool")
+        options.setProperty("swatch", True)
+        options.clicked.connect(lambda _=False: self.monitor_filter(options))
+        row.addWidget(options)
+        col.addWidget(bar)
         self.no_windows = QLabel("No Roblox windows running. Start some accounts from the Launch tab.", wordWrap=True)
         col.addWidget(self.no_windows)
         self.cards_grid = QGridLayout()
+        self.cards_grid.setSpacing(10)
         col.addLayout(self.cards_grid)
         col.addStretch(1)
         self.cards, self.history, self.started_at, self.grid_key, self.capturing = {}, {}, {}, None, False
+        self.mon_seen, self.mon_gone, self.mon_runs = {}, {}, {}
         self.monitor_page = scroll
         self.stats_timer = QTimer(self, interval=2000)
         self.stats_timer.timeout.connect(self.update_monitor)
@@ -7590,44 +8907,127 @@ class Window(QWidget):
         tabs.currentChanged.connect(lambda _: self.update_cards())
         self.update_monitor()
 
-    def change_per_row(self, value):
-        self.save_value(None, "mon_cols", value)
+    def change_monitor(self, key, value):
+        self.save_value(None, key, value)
+        if key == "mon_view":
+            self.mon_view = value
         self.update_cards()
 
+    def monitor_filter(self, button):
+        menu = QMenu(self)
+        shown = self.settings.get("mon_offline", True)
+        a = menu.addAction("Show offline accounts")
+        a.setCheckable(True)
+        a.setChecked(shown)
+        a.triggered.connect(lambda _=False: self.change_monitor("mon_offline", not shown))
+        sub = menu.addMenu("Cards per row")
+        for n in range(5):
+            a = sub.addAction(str(n) if n else "Auto")
+            a.setCheckable(True)
+            a.setChecked(n == self.settings.get("mon_per_row", 0))
+            a.triggered.connect(lambda _=False, v=n: self.change_monitor("mon_per_row", v))
+        menu.exec(button.mapToGlobal(QPoint(0, button.height() + 4)))
+
+    def monitor_menu(self, key, button):
+        card = self.cards.get(key)
+        if not card:
+            return
+        pid, uid = card.pid, key if not str(key).startswith("pid:") else None
+        menu = QMenu(self)
+
+        def add(text, slot, enabled=True):
+            a = menu.addAction(text)
+            a.setEnabled(enabled)
+            a.triggered.connect(lambda _=False: slot())
+        if pid is not None:
+            add("Focus window", lambda: self.focus_client(pid))
+            add("Resize to layout", lambda: self.resize_client(pid))
+            add("Minimize", lambda: self.minimize_client(pid))
+            menu.addSeparator()
+            add("Restart", lambda: self.restart_client(uid), uid in self.mon_runs)
+            add("Close", lambda: self.close_client(pid))
+        else:
+            add("Launch again", lambda: self.restart_client(uid), uid in self.mon_runs)
+            add("Remove from monitor", lambda: (self.mon_gone.pop(uid, None), self.update_cards()))
+        menu.exec(button.mapToGlobal(QPoint(0, button.height() + 4)))
+
+    def restart_client(self, uid):
+        # starts the account again with the same game / server it was launched with
+        if self.launching:
+            return self.log("A launch is already running.")
+        a, params, desc = self.mon_runs[uid]
+        self.launching = True
+        stop = self.stop_flag = threading.Event()
+        self.stop_account(uid)
+
+        def work():
+            try:
+                if not stop.wait(2):
+                    self.launch_one(a, params, desc, stop)
+            except Exception as e:
+                self.log("[%s] error: %s" % (a["name"], e))
+            finally:
+                self.launching = False
+        self.background(work)
+
     def update_cards(self):
-        pids = sorted(self.last_stats, key=lambda x: (self.started_at.get(x, 0), x))
-        key = (self.per_row.value(), tuple(pids))
-        if key != self.grid_key:
-            self.grid_key = key
-            for pid in list(self.cards):
-                self.cards_grid.removeWidget(self.cards[pid])
-                if pid not in pids:
-                    self.cards.pop(pid).deleteLater()
+        now = time.time()
+        uids = {proc.pid: uid for uid, proc in list(self.procs.items())}
+        live = {uids.get(pid, "pid:%d" % pid): pid
+                for pid in sorted(self.last_stats, key=lambda x: (self.started_at.get(x, 0), x))}
+        self.mon_runs.update(self.wanted)
+        for key in self.mon_seen:
+            if key not in live and not str(key).startswith("pid:"):
+                self.mon_gone[key] = now
+        self.mon_seen = dict(live)
+        for key in live:
+            self.mon_gone.pop(key, None)
+        known = {a["id"]: a["name"] for a in self.accounts}
+        offline = [k for k in self.mon_gone if k in known] if self.settings.get("mon_offline", True) else []
+        keys = list(live) + offline
+        grid = self.mon_view == "grid"
+        per_row = 1
+        if grid:
+            per_row = self.settings.get("mon_per_row", 0) or max(1, self.monitor_page.viewport().width() // 470)
+        layout_key = (grid, per_row, tuple(keys))
+        if layout_key != self.grid_key:
+            rebuild = self.grid_key is None or self.grid_key[0] != grid
+            self.grid_key = layout_key
+            for key in list(self.cards):
+                self.cards_grid.removeWidget(self.cards[key])
+                if rebuild or key not in keys:
+                    card = self.cards.pop(key)
+                    card.hide()
+                    card.deleteLater()
             for c in range(8):
-                self.cards_grid.setColumnStretch(c, 1 if c < key[0] else 0)
-            for i, pid in enumerate(pids):
-                if pid not in self.cards:
-                    self.cards[pid] = MonCard(self, pid)
-                self.cards_grid.addWidget(self.cards[pid], i // key[0], i % key[0])
-            self.no_windows.setVisible(not pids)
-        for pid in pids:
-            card, (cpu, mem) = self.cards[pid], self.last_stats[pid]
-            uid = next((u for u, proc in self.procs.items() if proc.pid == pid), None)
-            name = next((a["name"] for a in self.accounts if a["id"] == uid), "Roblox  PID %d" % pid)
-            card.title.setText("<b>%s</b>" % name)
-            up = int(time.time() - self.started_at.get(pid, time.time()))
-            state = "Roblox (not started here)" if uid is None else "Not in a game"
-            if uid in self.sess_open and self.sess_pid.get(uid) == pid:
-                state = "In game %s" % fmt_dur(time.time() - self.sess_open[uid]["s"])
-            card.sub.setText("%s   open %s" % (state, fmt_dur(up)))
-            card.cpu.setText("CPU  -" if cpu is None else "CPU  %.1f%%" % cpu)
-            card.ram.setText("RAM  %.2f GB" % (mem / 1024.0))
-            card.cpu_line.values, card.ram_line.values = self.history[pid]
-            card.cpu_line.update()
-            card.ram_line.update()
-        if pids and self.monitor_page.isVisible() and not self.capturing:
+                self.cards_grid.setColumnStretch(c, 1 if c < per_row else 0)
+            for i, key in enumerate(keys):
+                if key not in self.cards:
+                    self.cards[key] = MonCard(self, key, grid)
+                self.cards_grid.addWidget(self.cards[key], i // per_row, i % per_row)
+            self.no_windows.setVisible(not keys)
+        self.mon_title.setText("Active accounts (%d)  <span style='color:%s'>\u25cf</span>"
+                               % (len(live), "#35c46f" if live else "#8a91a6"))
+        icons = getattr(self, "icons", {})
+        for key in keys:
+            card, pid = self.cards[key], live.get(key)
+            card.pid = pid
+            name = known.get(key, "Roblox  PID %s" % pid)
+            if pid is None:
+                ago = int(now - self.mon_gone[key])
+                note = "Offline \u2022 %s ago" % fmt_dur(ago)
+                card.show_data(name, "Offline", note, None, None, [], icons.get(key))
+                continue
+            cpu, mem = self.last_stats[pid]
+            state = "Running"
+            note = "open %s" % fmt_dur(int(now - self.started_at.get(pid, now)))
+            if key in self.sess_open and self.sess_pid.get(key) == pid:
+                state = "In game"
+                note = "in game \u2022 %s" % fmt_dur(now - self.sess_open[key]["s"])
+            card.show_data(name, state, note, cpu, mem, self.history[pid][0], icons.get(key))
+        if grid and live and self.monitor_page.isVisible() and not self.capturing:
             self.capturing = True
-            self.background(self.capture_worker, set(pids))
+            self.background(self.capture_worker, set(live.values()))
 
     def capture_worker(self, pids):
         frames = {}
@@ -7639,14 +9039,12 @@ class Window(QWidget):
         finally:
             def show():
                 self.capturing = False
-                for pid, (data, w, h) in frames.items():
-                    card = self.cards.get(pid)
-                    if card:
-                        picture = QPixmap.fromImage(QImage(data, w, h, w * 3, QImage.Format_RGB888).copy())
-                        limit = QSize(max(40, card.preview.width()), MON_PREV_H)
-                        if w > limit.width() or h > limit.height():
-                            picture = picture.scaled(limit, Qt.KeepAspectRatio, Qt.SmoothTransformation)
-                        card.preview.setPixmap(picture)
+                for card in self.cards.values():
+                    if card.shot and card.pid in frames:
+                        data, w, h = frames[card.pid]
+                        card.shot.picture = QPixmap.fromImage(
+                            QImage(data, w, h, w * 3, QImage.Format_RGB888).copy())
+                        card.shot.update()
             self.bus.run.emit(show)
 
     def update_monitor(self):
@@ -7819,14 +9217,7 @@ class Window(QWidget):
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         scroll.setWidget(page)
         tabs.insertTab(0, scroll, "Home")
-        col.addWidget(QLabel("Home", objectName="title"))
-        bar = QFrame()
-        bar.setFixedSize(36, 3)
-        bar.setStyleSheet("background: %s; border-radius: 1px" % accent_color())
-        col.addWidget(bar)
-        sub = QLabel("Your accounts and how long they have been farming.")
-        sub.setStyleSheet("color: #8a91a6")
-        col.addWidget(sub)
+        col.addWidget(page_header("Home", "Your accounts and how long they have been farming.", 0))
         self.home_info = QLabel(wordWrap=True)
         self.home_info.setStyleSheet("color: #8a91a6")
         col.addWidget(self.home_info)
@@ -7861,27 +9252,37 @@ class Window(QWidget):
             tile = QFrame(objectName="tile")
             tile.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
             tile.setMinimumWidth(0)
-            inner = QVBoxLayout(tile)
-            inner.setContentsMargins(12, 8, 12, 8)
+            outer_line = QHBoxLayout(tile)
+            outer_line.setContentsMargins(10, 8, 10, 8)
+            outer_line.setSpacing(8)
+            tile.icon = TileIcon(key)
+            outer_line.addWidget(tile.icon)
+            inner = QVBoxLayout()
+            outer_line.addLayout(inner, 1)
             inner.setSpacing(0)
             tile.val = QLabel("-")
             tile.val.setStyleSheet("font: bold 14pt 'Segoe UI'")
             small = QLabel(caption)
             small.setStyleSheet("color: #8a91a6; font-size: 8pt")
             inner.addWidget(tile.val)
-            inner.addWidget(small)
+            tile.delta = QLabel()
+            foot = QHBoxLayout()
+            foot.addWidget(small)
+            foot.addStretch(1)
+            foot.addWidget(tile.delta)
+            inner.addLayout(foot)
             self.tiles[key] = tile
             tiles.addWidget(tile, 1)
         col.addLayout(tiles)
 
         self.charts = [
             Chart("Time in game per day", "Hours your accounts spent in a game - hover a bar for the exact time.",
-                  None),
-            Chart("Time of day", "When your clients are most often in a game (your local time).", "#3b82f6",
-                  label_every=3),
-            Chart("Day of week", "Which days of the week you farm the most.", "#8b5cf6"),
-            Chart("By account", "Which accounts spent the most time in a game.", "#35c46f", horizontal=True),
-            Chart("By game", "Which games (places) they were in.", "#f59e0b", horizontal=True)]
+                  None, icon="trend"),
+            Chart("Time of day", "When your clients are most often in a game (your local time).", None,
+                  label_every=3, icon="day"),
+            Chart("Day of week", "Which days of the week you farm the most.", None, icon="week"),
+            Chart("By account", "Which accounts spent the most time in a game.", None, horizontal=True, icon="account"),
+            Chart("By game", "Which games (places) they were in.", None, horizontal=True, icon="game")]
         self.chart_grid = QGridLayout()
         self.chart_grid.setSpacing(10)
         col.addLayout(self.chart_grid)
@@ -7889,6 +9290,8 @@ class Window(QWidget):
         self.chart_cols = 0
 
         def relayout(width):    # 2 columns when wide, 1 when narrow (with a margin so it never flickers)
+            for tile in self.tiles.values():
+                tile.icon.setVisible(width >= 900)
             cols = 2 if width >= (740 if self.chart_cols == 2 else 780) else 1
             if cols == self.chart_cols:
                 return
@@ -7933,8 +9336,18 @@ class Window(QWidget):
                   "avg": fmt_dur(d["avg"]) if d["count"] else "-",
                   "longest": fmt_dur(d["longest"]) if d["count"] else "-",
                   "afk": str(sum(n for day, n in self.stats_db["afk"].items() if day >= first_day))}
+        # Compare with the same length of time right before; not available for "All time"
+        days = {"7": 7, "30": 30}.get(self.range_key)
+        prev = stats_aggregate(self.stats_db["sessions"], now - days * 86400, days) if days else None
         for key, tile in self.tiles.items():
             tile.val.setText(values[key])
+            old = prev.get(key, 0) if prev else 0
+            change = round((d[key] - old) * 100 / old) if old else None
+            tile.delta.setVisible(change is not None)
+            if change is not None:
+                tile.delta.setText("%s %d%%" % ("\u2191" if change >= 0 else "\u2193", abs(change)))
+                tile.delta.setStyleSheet("color: %s; font-size: 8pt" % ("#35c46f" if change >= 0 else "#f07a82"))
+                tile.delta.setToolTip("Compared with the previous %d days" % days)
         local = time.localtime(now)
         charts = self.charts
         charts[0].set_data(d["day_labels"], d["day_vals"], len(d["day_vals"]) - 1)
@@ -8167,19 +9580,19 @@ class Window(QWidget):
         if len(accs) != 1:
             return self.log("Select exactly one account to re-login.")
         self.log("Opening the login window...")
-        self.background(self.login_worker, accs[0]["id"])
+        self.background(self.login_worker, accs[0]["id"], accs[0]["name"])
 
     # ----- adding accounts -----
     def add_login(self):
         self.log("Opening the login window...")
         self.background(self.login_worker)
 
-    def login_worker(self, expect=None):
+    def login_worker(self, expect=None, username=""):
         fd, tmp = tempfile.mkstemp(suffix=".txt")
         os.close(fd)
         try:
             # the same login window the old program uses, in its own process
-            done = subprocess.run([sys.executable] + ([] if getattr(sys, "frozen", False) else [os.path.abspath(__file__)]) + ["--login", tmp], stderr=subprocess.PIPE, text=True)
+            done = subprocess.run([sys.executable] + ([] if getattr(sys, "frozen", False) else [os.path.abspath(__file__)]) + ["--login", tmp, username], stderr=subprocess.PIPE, text=True)
             with open(tmp, encoding="utf-8") as f:
                 raw = f.read().strip()
             if not raw:
@@ -8307,12 +9720,13 @@ def main():
         return 0
     os.makedirs(COOKIES_DIR, exist_ok=True)
     app = QApplication(sys.argv)
-    saved_accent = load_settings().get("accent", "#8b5cf6")
+    look = load_look()
     # Migrate the previous built-in blue default; preserve any user-selected custom accent.
-    if str(saved_accent).lower() == "#5b8cff":
-        saved_accent = "#8b5cf6"
+    if look["base"].lower() == "#5b8cff":
+        look.update(base=THEMES[0][2], theme="midnight")
+    saved_accent = shade_accent(look["base"], look["intensity"])
+    LOOK.update(look, accent=saved_accent)
     app.setStyleSheet(theme(saved_accent))
-    LOOK["accent"] = saved_accent
     app.skin = Skin(saved_accent)
     app.installEventFilter(app.skin)
     # closes the old program (or its hidden helper), so only one of them writes the files
