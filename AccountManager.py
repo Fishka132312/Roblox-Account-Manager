@@ -1,4 +1,5 @@
 # Account Manager on PySide6. Run: py am_qt.py
+import functools
 import html
 import hashlib
 import glob
@@ -17,7 +18,7 @@ from concurrent.futures import ThreadPoolExecutor
 from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QBrush, QColor, QCursor, QFont, QIcon, QImage, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import (QAbstractSpinBox, QAbstractItemView, QApplication, QComboBox, QDialog, QDialogButtonBox, QFormLayout,
-                               QHBoxLayout, QInputDialog, QLayout, QLineEdit, QListWidget, QListWidgetItem, QMessageBox,
+                               QHBoxLayout, QInputDialog, QLayout, QLineEdit, QListWidget, QListWidgetItem, QMessageBox, QTabBar,
                                QPlainTextEdit, QProgressBar, QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
                                QLabel, QSplitter, QFileDialog, QFrame, QGridLayout, QSizePolicy, QRadioButton, QScrollArea, QStyledItemDelegate,
                                QCheckBox, QColorDialog, QMenu, QStyle, QSystemTrayIcon, QSpinBox, QTabWidget, QButtonGroup)
@@ -45,7 +46,7 @@ except ImportError:
 
 
 try:
-    from PIL import Image
+    from PIL import Image, ImageTk
 except ImportError:
     Image = ImageTk = None
 
@@ -71,7 +72,7 @@ ACCOUNTS_FILE = os.path.join(APP_DIR, "accounts.json")
 LOGIN_LOG = os.path.join(APP_DIR, "login_error.log")
 
 
-APP_VERSION = "1.1.0"    # raised by build_release.py
+APP_VERSION = "1.1.1"    # raised by build_release.py
 
 
 SETTINGS_FILE = os.path.join(APP_DIR, "settings.json")
@@ -89,10 +90,10 @@ ROBLOX_EXE = "RobloxPlayerBeta.exe"
 FG_DIM = "#8a91a6"
 
 
-ACCENT = "#5b8cff"
+ACCENT = "#8b5cf6"
 
 
-ACCENT_TXT = "#a9c0ff"
+ACCENT_TXT = "#c4b5fd"
 
 
 GREEN = "#35c46f"
@@ -382,7 +383,7 @@ DEFAULT_SETTINGS = {
     "opts": {},
     "delay": 8, "recent_places": [], "presets": [], "priority": "Normal",
     "auto_priority": False, "antiafk": False, "afk_minutes": 10, "columns": 3,
-    "accent": "#5b8cff",
+    "accent": "#8b5cf6",
 }
 
 
@@ -2058,7 +2059,7 @@ def login_window(out_path, username=""):
         log_error()
 
 
-ACCENTS = ["#5b8cff", "#8b7cf6", "#2fb6a7", "#34c76b", "#f0a73a", "#f0703c", "#ec5a78", "#e5484d", "#22b8e8"]
+ACCENTS = ["#8b5cf6", "#5b8cff", "#2fb6a7", "#34c76b", "#f0a73a", "#f0703c", "#ec5a78", "#e5484d", "#22b8e8"]
 
 
 def _rgb(c):
@@ -3309,94 +3310,190 @@ def pick_free_cells(area, cfg, busy, count):
 # ===================== interface =====================
 
 STYLE = """
-QWidget { color: #e9ecf3; font: 9pt "Segoe UI"; }
+/* Account Manager — unified dark desktop design */
+* { outline: none; }
+QWidget {
+    color: #E8EAF2;
+    font: 9pt "Segoe UI";
+    selection-background-color: #6D4AE6;
+    selection-color: #FFFFFF;
+}
+QWidget#root { background: #0B0D13; }
 QLabel, QCheckBox, QRadioButton { background: transparent; }
-QPushButton { background: #22262f; border: 1px solid #3b404c; border-radius: 10px; padding: 7px 14px; }
-QPushButton:hover { border-color: #5b8cff; }
-QPushButton:pressed { background: #0f1218; padding: 8px 14px 6px 14px; }
-QPushButton#accent { background: #4e78db; border-color: #7ea5ff; color: #ffffff; font-weight: bold; }
-QPushButton#accent:hover { background: #6b91f0; }
-QPushButton#danger { background: #35202a; border-color: #762f37; color: #f07a82; }
-QPushButton#danger:hover { background: #2a1519; border-color: #e5484d; }
-QCheckBox::indicator, QRadioButton::indicator { width: 14px; height: 14px; background: #11141b; border: 1px solid #596176; }
-QCheckBox::indicator { border-radius: 4px; }
-QRadioButton::indicator { border-radius: 8px; }
-QCheckBox::indicator:checked, QRadioButton::indicator:checked { background: #5b8cff; border-color: #a9c0ff; }
-QMenu { background: #171b24; border: 1px solid #262c39; padding: 4px; }
-QMenu::item { padding: 6px 22px; }
-QMenu::item:selected { background: #5b8cff; color: #ffffff; }
-QLineEdit, QComboBox, QPlainTextEdit { background: #11141b; border: 1px solid #262c39; border-radius: 8px; padding: 6px; }
-QListWidget { background: #11141b; border: 1px solid #262c39; border-radius: 12px; padding: 6px; outline: 0; }
-QListWidget::item { border: none; }
-QTabWidget::pane { border: none; }
-QTabBar::tab { background: transparent; color: #8a91a6; padding: 6px 5px; border: 1px solid transparent; border-radius: 12px; margin: 0 1px 10px 0; }
-QTabBar QToolButton { background: #22262f; border: 1px solid #3b404c; }
-QTabBar::tab:hover { background: #1f222a; color: #e9ecf3; }
-QTabBar::tab:selected { color: #ffffff; background: #24314f; border-color: #35508a; border-bottom: 2px solid #5b8cff; }
-QTableWidget, QHeaderView::section, QSpinBox { background: #11141b; border: 1px solid #262c39; padding: 4px; }
-QTableWidget::item:selected { background: #1f2840; }
-QLabel#stat { background: #171b24; border: 1px solid #262c39; border-radius: 12px; padding: 6px 12px; }
-QFrame#tile { background: #171b24; border: 1px solid #262c39; border-radius: 12px; }
-QFrame#tile QLabel { background: transparent; border: none; }
-QPushButton#range { background: transparent; border: 1px solid transparent; color: #8a91a6; padding: 3px 10px; }
-QPushButton#range:hover { background: #1f222a; color: #e9ecf3; border-color: transparent; }
-QPushButton#range:checked { background: #24314f; border-color: #35508a; color: #ffffff; }
-QFrame#card { background: #171b24; border: 1px solid #262c39; border-radius: 14px; }
-QScrollBar:vertical { background: transparent; width: 8px; }
-QScrollBar::handle:vertical { background: #262c39; border-radius: 4px; min-height: 30px; }
-QScrollBar::add-line, QScrollBar::sub-line { height: 0; width: 0; }
-QScrollBar:horizontal { background: transparent; height: 8px; }
-QScrollBar::handle:horizontal { background: #262c39; border-radius: 4px; min-width: 30px; }
-QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
-QLineEdit:hover, QComboBox:hover, QSpinBox:hover { border-color: #3a4256; }
-QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QPlainTextEdit:focus { border-color: #5b8cff; }
-QSpinBox { border-radius: 8px; min-height: 22px; }
-QComboBox::drop-down { subcontrol-origin: padding; subcontrol-position: center right; width: 28px; border: none; background: transparent; }
+QLabel#title { font: 21pt "Segoe UI Semibold"; color: #F7F7FB; }
+QLabel#section {
+    color: #C4B5FD; font: 10pt "Segoe UI Semibold";
+    border-left: 3px solid #8B5CF6; padding-left: 10px;
+}
+QLabel#dim, QLabel#subtitle { color: #8991A3; font-size: 8pt; }
+QLabel#hint { color: #8991A3; font-size: 8pt; padding: 0 0 6px 22px; }
+QLabel#sectiontext { font: 10pt "Segoe UI Semibold"; color: #E8EAF2; }
+QLabel#info { border: 1px solid #596176; border-radius: 8px; color: #A7AFC0; font: bold 8pt "Segoe UI"; }
+
+/* Buttons */
+QPushButton {
+    background: #1B202B; color: #E8EAF2;
+    border: 1px solid #2B3240; border-radius: 9px;
+    padding: 7px 14px; min-height: 19px;
+}
+QPushButton:hover { background: #242B39; border-color: #6550A8; }
+QPushButton:pressed { background: #151923; }
+QPushButton:disabled { color: #596174; background: #151923; border-color: #222834; }
+QPushButton#accent {
+    background: #7048D8; border: 1px solid #8B6AE8;
+    color: #FFFFFF; font-weight: 600;
+}
+QPushButton#accent:hover { background: #805BE6; border-color: #A18AF2; }
+QPushButton#accent:pressed { background: #5D39BE; }
+QPushButton#danger {
+    background: #2A1B24; border: 1px solid #57303D; color: #F28A9A;
+}
+QPushButton#danger:hover { background: #3A202B; border-color: #A3445A; }
+QPushButton#range {
+    background: transparent; border: 1px solid transparent;
+    color: #9299AA; padding: 4px 11px;
+}
+QPushButton#range:hover { background: #202633; color: #F4F4F8; }
+QPushButton#range:checked { background: #2B2342; border-color: #59458D; color: #E8DFFF; }
+
+/* Inputs */
+QLineEdit, QComboBox, QPlainTextEdit, QSpinBox {
+    background: #10141D; color: #E8EAF2;
+    border: 1px solid #2A3140; border-radius: 9px;
+    padding: 7px 9px; min-height: 20px;
+}
+QLineEdit:hover, QComboBox:hover, QSpinBox:hover { border-color: #414B60; }
+QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QPlainTextEdit:focus {
+    border: 1px solid #8B5CF6; background: #121722;
+}
+QLineEdit:disabled, QComboBox:disabled, QSpinBox:disabled { color: #5E6677; }
+QComboBox::drop-down {
+    subcontrol-origin: padding; subcontrol-position: center right;
+    width: 27px; border: none; background: transparent;
+}
 QComboBox::down-arrow { width: 10px; height: 10px; }
-QComboBox QAbstractItemView { background: #171b24; border: 1px solid #262c39; selection-background-color: #5b8cff; outline: 0; }
-QCheckBox::indicator:hover, QRadioButton::indicator:hover { border-color: #5b8cff; }
-QPushButton:disabled { color: #596176; }
-QCheckBox:disabled, QRadioButton:disabled, QSpinBox:disabled { color: #596176; }
-QCheckBox::indicator:disabled { background: #171b24; border-color: #262c39; }
-QCheckBox::indicator:checked:disabled { background: #3a4256; border-color: #4a5266; }
-QProgressBar { background: #11141b; border: none; border-radius: 5px; }
-QProgressBar::chunk { background: #5b8cff; border-radius: 5px; }
-QWidget#root { background: #0b0d12; }
-QDialog, QScrollArea, QScrollArea > QWidget > QWidget, QTabWidget > QStackedWidget > QWidget { background: #11141b; }
-QFrame#panel { background: #11141b; border: 1px solid #262c39; border-radius: 16px; }
-QFrame#statcard { background: #171b24; border: 1px solid #262c39; border-radius: 14px; }
-QFrame#statcard QLabel { background: transparent; border: none; }
-QFrame#statcard QLabel#chip { background: #212b42; border: 1px solid #2f4068; border-radius: 10px; }
-QLabel#chip { border-radius: 10px; background: #212b42; border: 1px solid #2f4068; color: #a9c0ff; font: bold 11pt "Segoe UI"; }
-QLabel#logo { border-radius: 12px; background: #4e78db; border: 1px solid #84a8ff; color: #ffffff; font: bold 14pt "Segoe UI"; }
-QWidget#panel QListWidget { background: #171b24; border: 1px solid #262c39; border-radius: 14px; padding: 8px; }
-QWidget#panel QListWidget#accounts { background: transparent; border: none; padding: 0; }
-QWidget#panel QLineEdit, QWidget#panel QComboBox, QWidget#panel QSpinBox { background: #101219; }
-QWidget#panel QPlainTextEdit#log { background: #07080c; color: #dde1ee; font: 9pt "Consolas"; border-radius: 14px; padding: 8px; }
-QToolTip { background: #171b24; color: #e9ecf3; border: 1px solid #5b8cff; padding: 6px; }
-QLabel#hint { color: #8a91a6; font-size: 9pt; padding: 0 0 6px 22px; }
-QPushButton { padding: 4px 13px; min-height: 15px; border-radius: 12px; }
-QPushButton:pressed { padding: 5px 13px 3px 13px; }
-QRadioButton { font-weight: bold; }
-QRadioButton::indicator:checked { width: 8px; height: 8px; border: 4px solid #24314f; border-radius: 8px; background: #5b8cff; }
-QLabel#title { font: 17pt "Segoe UI Semibold"; }
-QLabel#section { font-weight: bold; color: #a9c0ff; border-left: 3px solid #5b8cff; padding-left: 8px; }
-QLabel#dim { color: #8a91a6; font-size: 8pt; }
-QLabel#subtitle { color: #8a91a6; }
-QLabel#sectiontext { font: 10pt "Segoe UI Semibold"; }
-QLabel#info { border: 1px solid #8a91a6; border-radius: 8px; color: #8a91a6; font: bold 8pt "Segoe UI"; }
-QSplitter::handle { background: transparent; }
-QTabBar::tab { padding: 4px 11px; border-radius: 8px; margin: 0 6px 10px 0; }
-QPushButton { border-radius: 11px; }
-QScrollBar:vertical { width: 12px; }
-QScrollBar::handle:vertical { background: #343844; border-radius: 2px; }
-QSpinBox { padding: 2px 6px; padding-right: 20px; }
-QSpinBox::up-button, QSpinBox::down-button { subcontrol-origin: border; width: 18px; border: none; background: #22262f; }
+QComboBox QAbstractItemView {
+    background: #171C27; color: #E8EAF2; border: 1px solid #343C4D;
+    selection-background-color: #49347B; outline: 0; padding: 4px;
+}
+QSpinBox { padding-right: 20px; }
+QSpinBox::up-button, QSpinBox::down-button {
+    subcontrol-origin: border; width: 18px; border: none; background: #202633;
+}
 QSpinBox::up-button { subcontrol-position: top right; border-top-right-radius: 7px; }
 QSpinBox::down-button { subcontrol-position: bottom right; border-bottom-right-radius: 7px; }
 QSpinBox::up-arrow, QSpinBox::down-arrow { width: 8px; height: 8px; }
+
+/* Checkboxes and radio buttons */
+QCheckBox, QRadioButton { spacing: 8px; }
+QCheckBox::indicator, QRadioButton::indicator {
+    width: 15px; height: 15px; background: #111722;
+    border: 1px solid #4A5365;
+}
+QCheckBox::indicator { border-radius: 4px; }
+QRadioButton::indicator { border-radius: 8px; }
+QCheckBox::indicator:checked, QRadioButton::indicator:checked {
+    background: #8B5CF6; border: 1px solid #B49AFF;
+}
+QCheckBox::indicator:hover, QRadioButton::indicator:hover { border-color: #A78BFA; }
+QCheckBox:disabled, QRadioButton:disabled { color: #596174; }
+
+/* Main surfaces and cards */
+QFrame#panel {
+    background: #11151E; border: 1px solid #252C39; border-radius: 16px;
+}
+QFrame#statcard, QFrame#card, QFrame#tile {
+    background: #171D28; border: 1px solid #293242; border-radius: 13px;
+}
+QFrame#statcard:hover, QFrame#card:hover { border-color: #3D3659; }
+QFrame#statcard QLabel, QFrame#tile QLabel { background: transparent; border: none; }
+QFrame#statcard QLabel#chip {
+    background: #29213F; border: 1px solid #49366F; border-radius: 10px;
+}
+QLabel#chip {
+    border-radius: 10px; background: #29213F; border: 1px solid #49366F;
+    color: #C4B5FD; font: bold 11pt "Segoe UI";
+}
+QLabel#logo {
+    border-radius: 12px; background: #7048D8; border: 1px solid #A78BFA;
+    color: #FFFFFF; font: bold 14pt "Segoe UI";
+}
+
+/* Account list */
+QWidget#panel QListWidget {
+    background: #151A24; border: 1px solid #293242;
+    border-radius: 12px; padding: 6px;
+}
+QWidget#panel QListWidget#accounts {
+    background: transparent; border: none; padding: 0;
+}
+QListWidget { background: #151A24; border: 1px solid #293242; border-radius: 12px; padding: 6px; }
+QListWidget::item { border: none; padding: 2px; }
+QListWidget::item:selected { background: transparent; color: #FFFFFF; }
+
+/* Navigation tabs — explicitly paint the bar, not the platform default */
+QTabWidget { background: transparent; border: none; }
+QTabWidget::pane { border: none; background: transparent; top: 0px; }
+QTabWidget::tab-bar { background: transparent; border: none; left: 0px; }
+QTabBar { background: transparent; border: none; qproperty-drawBase: 0; }
+QTabBar::tab {
+    background: transparent; color: #9299A8;
+    padding: 9px 13px; border: 1px solid transparent;
+    border-radius: 8px; margin: 0px 3px 6px 0px;
+    min-height: 22px; text-align: left;
+}
+QTabBar::tab:hover { background: #1A202B; color: #F1F1F5; }
+QTabBar::tab:selected {
+    color: #F0EAFE; background: #211B31;
+    border: 1px solid #3B3054;
+}
+QTabBar::tab:disabled { color: #596174; }
+QTabBar QToolButton { background: #171D28; color: #DDE1EA; border: 1px solid #293242; }
+
+/* Tables, menus, progress */
+QTableWidget { background: #151A24; border: 1px solid #293242; border-radius: 10px; gridline-color: #252D3B; }
+QHeaderView::section { background: #1B2230; color: #AAB2C2; border: none; padding: 8px; }
+QTableWidget::item:selected { background: #30264C; }
+QMenu { background: #171D28; border: 1px solid #343C4D; border-radius: 9px; padding: 5px; }
+QMenu::item { padding: 7px 22px; border-radius: 5px; }
+QMenu::item:selected { background: #3B2C60; color: #FFFFFF; }
+QProgressBar { background: #202633; border: none; border-radius: 5px; text-align: center; color: #FFFFFF; }
+QProgressBar::chunk { background: #8B5CF6; border-radius: 5px; }
+QToolTip { background: #1B2230; color: #F4F4F8; border: 1px solid #6550A8; padding: 6px; }
+
+/* Scrollbars and splitter */
+QScrollBar:vertical { background: transparent; width: 9px; margin: 2px; }
+QScrollBar::handle:vertical { background: #343D4D; border-radius: 4px; min-height: 28px; }
+QScrollBar::handle:vertical:hover { background: #515D72; }
+QScrollBar::add-line, QScrollBar::sub-line { height: 0; width: 0; }
+QScrollBar:horizontal { background: transparent; height: 9px; margin: 2px; }
+QScrollBar::handle:horizontal { background: #343D4D; border-radius: 4px; min-width: 28px; }
+QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
+QSplitter::handle { background: transparent; width: 8px; }
+QDialog, QScrollArea, QScrollArea > QWidget > QWidget, QTabWidget > QStackedWidget > QWidget {
+    background: #11151E;
+}
+QWidget#panel QLineEdit, QWidget#panel QComboBox, QWidget#panel QSpinBox { background: #10141D; }
+QWidget#panel QPlainTextEdit#log {
+    background: #090C12; color: #DCE1EC; font: 9pt "Consolas";
+    border: 1px solid #252C39; border-radius: 12px; padding: 10px;
+}
+QRadioButton { font-weight: 600; }
+
+/* Remove native platform-colored frames and focus halos */
+QWidget:focus { outline: none; }
+QFrame { outline: none; }
+QAbstractScrollArea, QAbstractItemView, QStackedWidget { background: transparent; }
+QAbstractItemView { outline: none; border-color: #293242; }
+QAbstractItemView::item:focus { outline: none; border: none; }
+QHeaderView { background: #171D28; border: none; }
+QHeaderView::section { background: #171D28; color: #9299A8; border: none; border-bottom: 1px solid #293242; padding: 8px 10px; }
+QToolButton { color: #DDE1EA; background: #171D28; border: 1px solid #293242; border-radius: 7px; padding: 4px; }
+QToolButton:hover { background: #202735; border-color: #414B60; }
+QSplitter::handle:hover { background: #29213F; }
 """
 
+@functools.lru_cache(maxsize=None)
 def check_mark():
     # white tick drawn once into a temp file: a style sheet can only take an image from a path
     path = os.path.join(tempfile.gettempdir(), "am_check.png")
@@ -3411,6 +3508,7 @@ def check_mark():
     return path.replace("\\", "/")
 
 
+@functools.lru_cache(maxsize=None)
 def arrow_mark(up=False):
     path = os.path.join(tempfile.gettempdir(), "am_arrow_up.png" if up else "am_arrow.png")
     img = QImage(10, 10, QImage.Format_ARGB32)
@@ -3428,10 +3526,29 @@ def arrow_mark(up=False):
 def theme(a):
     s = STYLE + 'QSpinBox::up-arrow { image: url("%s"); } QSpinBox::down-arrow { image: url("%s"); }' % (
         arrow_mark(True), arrow_mark()) + 'QComboBox::down-arrow { image: url("%s"); }' % arrow_mark() + 'QCheckBox::indicator:checked { image: url("%s"); }' % check_mark()
-    for old, new in (("#4e78db", mix(a, "#000000", 0.14)), ("#7ea5ff", mix(a, "#ffffff", 0.22)),
+    for old, new in (("#8B5CF6", a), ("#7048D8", mix(a, "#000000", 0.14)),
+                     ("#805BE6", mix(a, "#ffffff", 0.08)), ("#5D39BE", mix(a, "#000000", 0.24)),
+                     ("#A78BFA", mix(a, "#ffffff", 0.24)), ("#C4B5FD", mix(a, "#ffffff", 0.42)),
+                     ("#29213F", mix("#171b24", a, 0.20)), ("#49366F", mix("#171b24", a, 0.45)),
+                     ("#3B2C60", mix("#171b24", a, 0.35)),
+                     ("#4e78db", mix(a, "#000000", 0.14)), ("#7ea5ff", mix(a, "#ffffff", 0.22)),
                      ("#84a8ff", mix(a, "#ffffff", 0.25)), ("#a9c0ff", mix(a, "#ffffff", 0.45)),
                      ("#24314f", mix("#171b24", a, 0.20)), ("#35508a", mix("#171b24", a, 0.45)),
                      ("#212b42", mix("#171b24", a, 0.14)), ("#2f4068", mix("#171b24", a, 0.30)),
+                     ("#8B6AE8", mix(a, "#ffffff", 0.12)),
+                     ("#A18AF2", mix(a, "#ffffff", 0.28)),
+                     ("#6D4AE6", mix(a, "#000000", 0.14)),
+                     ("#6550A8", mix("#171b24", a, 0.65)),
+                     ("#59458D", mix("#171b24", a, 0.55)),
+                     ("#49347B", mix("#171b24", a, 0.45)),
+                     ("#3D3659", mix("#171b24", a, 0.30)),
+                     ("#3B3054", mix("#171b24", a, 0.28)),
+                     ("#30264C", mix("#171b24", a, 0.25)),
+                     ("#2B2342", mix("#171b24", a, 0.20)),
+                     ("#211B31", mix("#171b24", a, 0.12)),
+                     ("#E8DFFF", mix(a, "#ffffff", 0.82)),
+                     ("#F0EAFE", mix(a, "#ffffff", 0.90)),
+                     ("#B49AFF", mix(a, "#ffffff", 0.28)),
                      ("#5b8cff", a)):
         s = s.replace(old, new)
     return s
@@ -3494,8 +3611,67 @@ LOOK = {}
 
 def accent_color():
     if "accent" not in LOOK:
-        LOOK["accent"] = load_settings().get("accent", "#5b8cff")
+        LOOK["accent"] = load_settings().get("accent", "#8b5cf6")
     return LOOK["accent"]
+
+
+# Live recolor without app.setStyleSheet (restyling the whole app takes 0.5+ sec and freezes it).
+# Only visible widgets get their own small style sheet; hidden ones are updated when shown (Skin.eventFilter).
+SKIN_TYPES = (QPushButton, QCheckBox, QRadioButton, QLineEdit, QComboBox, QSpinBox, QTabBar, QListWidget,
+              QPlainTextEdit, QMenu, QLabel)
+SKIN_LABELS = ("section", "chip", "logo")
+
+
+@functools.lru_cache(maxsize=256)
+def skin_sheet(accent, kind):
+    rules = []
+    for selectors, body in re.findall(r"([^{}]+)\{([^{}]*)\}", re.sub(r"/\*.*?\*/", "", theme(accent), flags=re.S)):
+        keep = [x.strip() for x in selectors.split(",") if kind in re.findall(r"(?<![#\w-])Q\w+", x)]
+        if keep:
+            rules.append("%s {%s}" % (", ".join(keep), body))
+    return "\n".join(rules)
+
+
+class Skin(QObject):
+    def __init__(self, base):
+        super().__init__()
+        self.base = base
+
+    def eventFilter(self, obj, event):
+        if event.type() == QEvent.Show and isinstance(obj, QWidget):
+            self.paint(obj)
+        return False
+
+    def paint(self, w):
+        if isinstance(QWidget.window(w), QColorDialog) or w.property("swatch"):
+            return
+        accent = accent_color()
+        light = mix(accent, "#ffffff", 0.45)
+        kind = next((t for t in SKIN_TYPES if isinstance(w, t)), None)
+        if kind is not None and (kind is not QLabel or w.objectName() in SKIN_LABELS):
+            if w.property("skin") != accent and (accent != self.base or w.property("skin")):
+                w.setProperty("skin", accent)
+                w.setStyleSheet(skin_sheet(accent, kind.__name__))
+            return
+        self.recolor(w, "css", w.styleSheet, w.setStyleSheet, accent, light)
+        if isinstance(w, QLabel):
+            self.recolor(w, "text", w.text, w.setText, accent, light)
+
+    def recolor(self, w, name, get, put, accent, light):
+        # Inline colors: remember where the accent was, then fill in the current one.
+        value = get()
+        if value != w.property(name + "_last"):
+            template = value
+            for old, token in ((self.base, "@A@"), (mix(self.base, "#ffffff", 0.45), "@L@"), ("#a9c0ff", "@L@")):
+                template = re.sub(re.escape(old), token, template, flags=re.I)
+            w.setProperty(name + "_tpl", template)
+        template = w.property(name + "_tpl") or ""
+        if "@A@" not in template and "@L@" not in template:
+            return
+        new = template.replace("@A@", accent).replace("@L@", light)
+        w.setProperty(name + "_last", new)
+        if new != value:
+            put(new)
 
 
 def add_hints(root):
@@ -4370,14 +4546,14 @@ class PresetDelegate(QStyledItemDelegate):
         p.setPen(Qt.NoPen)
         p.setBrush(QColor("#07080c"))
         p.drawRoundedRect(card.translated(0, 3), 14, 14)
-        p.setBrush(QColor("#1f2840" if picked else "#171b24"))
-        p.setPen(QColor("#5b8cff" if picked else "#262c39"))
+        p.setBrush(QColor(mix("#171b24", accent_color(), 0.2) if picked else "#171b24"))
+        p.setPen(QColor(accent_color() if picked else "#262c39"))
         p.drawRoundedRect(card, 14, 14)
 
         thumb = QRect(card.left() + 14, card.top() + 16, 64, 64)
         clip = QPainterPath()
         clip.addRoundedRect(thumb, 14, 14)
-        p.fillPath(clip, QColor("#1b2540"))
+        p.fillPath(clip, QColor(mix("#171b24", accent_color(), 0.15)))
         picture = self.window.preset_picture(preset.get("image"))
         if picture is not None:
             p.save()
@@ -4385,7 +4561,7 @@ class PresetDelegate(QStyledItemDelegate):
             p.drawPixmap(thumb, picture)
             p.restore()
         else:
-            p.setPen(QColor("#a9c0ff"))
+            p.setPen(QColor(mix(accent_color(), "#ffffff", 0.45)))
             p.drawText(thumb, Qt.AlignCenter, preset["name"][:1].upper())
 
         ids = preset.get("accounts") or []
@@ -4397,7 +4573,7 @@ class PresetDelegate(QStyledItemDelegate):
         p.drawText(QRect(left, card.top() + 10, card.width() - 270, 24), Qt.AlignVCenter,
                    p.fontMetrics().elidedText(preset["name"], Qt.ElideRight, card.width() - 270))
         p.setFont(option.font)
-        p.setPen(QColor("#a9c0ff"))
+        p.setPen(QColor(mix(accent_color(), "#ffffff", 0.45)))
         p.drawText(card.adjusted(0, 12, -14, 0), Qt.AlignRight | Qt.AlignTop,
                    "%d account(s)" % len(ids) if ids else "selected accounts")
         p.setPen(QColor("#8a91a6"))
@@ -4425,7 +4601,7 @@ class PresetDelegate(QStyledItemDelegate):
             p.setBrush(Qt.NoBrush)
             p.drawEllipse(face)
         if len(ids) > fit:
-            p.setPen(QColor("#a9c0ff"))
+            p.setPen(QColor(mix(accent_color(), "#ffffff", 0.45)))
             p.drawText(QRect(left + fit * 20 + 12, card.top() + 56, 40, 28), Qt.AlignVCenter, "+%d" % (len(ids) - fit))
         p.restore()
 
@@ -5098,8 +5274,8 @@ class Window(QWidget):
         self.setWindowTitle("Account Manager " + APP_VERSION)
         self.setObjectName("root")
         self.setAttribute(Qt.WA_StyledBackground)
-        self.resize(1120, 720)
-        self.setMinimumSize(760, 520)
+        self.resize(1360, 840)
+        self.setMinimumSize(980, 620)
         self.accounts, self.invalid = load_accounts(), set()
         self.bus = Bus()
         self.wheel_guard = WheelGuard(self)
@@ -5110,8 +5286,8 @@ class Window(QWidget):
         self.launched = {}
 
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(12, 12, 12, 12)
-        outer.setSpacing(10)
+        outer.setContentsMargins(16, 16, 16, 16)
+        outer.setSpacing(14)
 
         def panel():
             frame = QFrame(objectName="panel")
@@ -5126,7 +5302,7 @@ class Window(QWidget):
         head = panel()
         outer.addWidget(head)
         top = QHBoxLayout(head)
-        top.setContentsMargins(20, 12, 20, 12)
+        top.setContentsMargins(20, 15, 20, 15)
         logo = label("A", "logo")
         logo.setFixedSize(38, 38)
         logo.setAlignment(Qt.AlignCenter)
@@ -5161,7 +5337,7 @@ class Window(QWidget):
         split.addWidget(left)
         split.addWidget(right)
         root = QVBoxLayout(left)
-        root.setContentsMargins(14, 12, 14, 12)
+        root.setContentsMargins(16, 16, 16, 16)
 
         def row(items):
             line = QHBoxLayout()
@@ -5180,7 +5356,7 @@ class Window(QWidget):
              ("More", lambda: self.show_menu(QCursor.pos()))))
         filters = QHBoxLayout()
         self.search = QLineEdit()
-        self.search.setFixedWidth(76)
+        self.search.setMinimumWidth(110)
         filters.addWidget(QLabel("Search", objectName="dim"))
         self.group = QComboBox()
         filters.addWidget(self.search)
@@ -5205,16 +5381,20 @@ class Window(QWidget):
              ("Up", lambda: self.move_selected(-1)), ("Down", lambda: self.move_selected(1))))
 
         side = QVBoxLayout(right)
-        side.setContentsMargins(14, 12, 14, 12)
+        side.setContentsMargins(18, 16, 18, 16)
         tabs = QTabWidget()
+        tabs.setTabPosition(QTabWidget.North)
+        tabs.setDocumentMode(True)
+        tabs.setMovable(False)
+        tabs.tabBar().setExpanding(False)
         side.addWidget(tabs, 1)
         side.addWidget(QLabel("Activity log (everything the app does is written here)", objectName="dim"))
         self.logbox = QPlainTextEdit(readOnly=True)
         self.logbox.setObjectName("log")
-        self.logbox.setFixedHeight(145)
+        self.logbox.setFixedHeight(118)
         self.logbox.setMaximumBlockCount(500)
         side.addWidget(self.logbox)
-        split.setSizes([370, 730])
+        split.setSizes([390, 930])
         split.setStretchFactor(1, 1)
         self.build_launch(tabs)
 
@@ -5262,7 +5442,7 @@ class Window(QWidget):
         super().resizeEvent(event)
 
     def minimumSizeHint(self):
-        return QSize(760, 520)
+        return QSize(980, 620)
 
     # ----- macro -----
     def open_macro(self):
@@ -5639,6 +5819,7 @@ class Window(QWidget):
         for color in ACCENTS:
             b = QPushButton()
             b.setFixedSize(26, 26)
+            b.setProperty("swatch", True)
             b.setStyleSheet("background: %s; border-radius: 13px; padding: 0;" % color)
             b.clicked.connect(lambda _=False, c=color: self.set_accent(c))
             swatches.addWidget(b)
@@ -5660,10 +5841,20 @@ class Window(QWidget):
             self.stop_all()
             QTimer.singleShot(1500, self.restart_multi)
 
-    @staticmethod
-    def preview_accent(color):
+    def preview_accent(self, color):
         LOOK["accent"] = color
-        QApplication.instance().setStyleSheet(theme(color))
+        if not hasattr(self, "accent_timer"):
+            self.accent_timer = QTimer(self, singleShot=True, interval=50)
+            self.accent_timer.timeout.connect(self.repaint_accent)
+        if not self.accent_timer.isActive():
+            self.accent_timer.start()
+
+    def repaint_accent(self):
+        app = QApplication.instance()
+        for w in app.allWidgets():
+            if w.isVisible():
+                app.skin.paint(w)
+                w.update()
 
     def set_accent(self, color):
         self.save_value(None, "accent", color)
@@ -8116,7 +8307,14 @@ def main():
         return 0
     os.makedirs(COOKIES_DIR, exist_ok=True)
     app = QApplication(sys.argv)
-    app.setStyleSheet(theme(load_settings().get("accent", "#5b8cff")))
+    saved_accent = load_settings().get("accent", "#8b5cf6")
+    # Migrate the previous built-in blue default; preserve any user-selected custom accent.
+    if str(saved_accent).lower() == "#5b8cff":
+        saved_accent = "#8b5cf6"
+    app.setStyleSheet(theme(saved_accent))
+    LOOK["accent"] = saved_accent
+    app.skin = Skin(saved_accent)
+    app.installEventFilter(app.skin)
     # closes the old program (or its hidden helper), so only one of them writes the files
     try:
         quit_event, _lock = take_over_previous()
