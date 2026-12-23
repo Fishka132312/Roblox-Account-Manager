@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (QAbstractButton, QBoxLayout, QSlider,
                                QLabel, QSplitter, QFileDialog, QFrame, QGridLayout, QSizePolicy, QRadioButton, QScrollArea, QStyledItemDelegate,
                                QCheckBox, QColorDialog, QMenu, QStyle, QSystemTrayIcon, QSpinBox, QTabWidget, QButtonGroup, QToolButton, QScrollBar, QHeaderView)
 
+import calendar
 import ctypes
 from ctypes import wintypes
 import base64
@@ -73,13 +74,14 @@ ACCOUNTS_FILE = os.path.join(APP_DIR, "accounts.json")
 LOGIN_LOG = os.path.join(APP_DIR, "login_error.log")
 
 
-APP_VERSION = "1.1.2"    # raised by build_release.py
+APP_VERSION = "1.1.3"    # raised by build_release.py
 
 
 SETTINGS_FILE = os.path.join(APP_DIR, "settings.json")
 
 
 STATS_FILE = os.path.join(APP_DIR, "sessions.json")
+CLIENTS_FILE = os.path.join(APP_DIR, "clients.json")
 
 
 PRESET_IMG_DIR = os.path.join(APP_DIR, "preset_images")
@@ -169,12 +171,26 @@ JS_FILL_USER = (
 PRESENCE_LABELS = {0: ("Offline", FG_DIM), 1: ("Online", BLUE), 2: ("In game", GREEN), 3: ("In studio", ACCENT_TXT)}
 
 
+ADOPTED = []    # singleton handles taken over from the previous manager or its helper
+
+
+def adopt_singletons():
+    # call BEFORE the previous copy is closed, so the Roblox singleton objects never disappear
+    k = ctypes.windll.kernel32
+    k.OpenEventW.restype = ctypes.c_void_p
+    mark = k.OpenEventW(0x00100000, False, "RobloxMultiManagerOwner")
+    if mark:
+        ADOPTED.extend([mark, K32.CreateMutexW(None, False, "ROBLOX_singletonMutex"),
+                        K32.CreateEventW(None, True, False, "ROBLOX_singletonEvent")])
+
+
 class Multi:
     # Owns Roblox singleton objects; active only if nobody else (a running Roblox) owned them first
     def __init__(self):
         self.mutex = None
         self.event = None
         self.cookie_lock = None
+        self.mark = None    # tells the next copy that the singletons are ours
         self.active = False
 
     def lock_cookies(self):
@@ -190,20 +206,24 @@ class Multi:
         self.mutex = K32.CreateMutexW(None, True, "ROBLOX_singletonMutex")
         already = ctypes.get_last_error() == ERROR_ALREADY_EXISTS
         self.event = K32.CreateEventW(None, True, False, "ROBLOX_singletonEvent")
-        self.active = bool(self.mutex) and not already
+        self.active = bool(self.mutex) and (not already or bool(ADOPTED))
         if self.active:
+            self.mark = K32.CreateEventW(None, True, False, "RobloxMultiManagerOwner")
+            while ADOPTED:
+                K32.CloseHandle(ADOPTED.pop())
             self.lock_cookies()
         else:
             self.stop()
         return self.active
 
     def stop(self):
-        for h in (self.mutex, self.event, self.cookie_lock):
+        for h in (self.mutex, self.event, self.cookie_lock, self.mark):
             if h:
                 K32.CloseHandle(h)
         self.mutex = None
         self.event = None
         self.cookie_lock = None
+        self.mark = None
         self.active = False
 
 
@@ -1039,26 +1059,89 @@ def _place_window(hwnd, rect, cfg, orig, soft=False):
     return (None if got == (w, h) else got), err
 
 
-def window_is_covered(hwnd, n=8, ignore=None):
-    # True when (almost) no point of a grid over the window shows this window (it is behind other windows)
-    # windows listed in `ignore` (other Roblox windows) do not count as covering
-    ignore = ignore or ()
+def subtract_rect(a, b):
+    # parts of rectangle a (l, t, r, b) that rectangle b does not cover
+    l, t, r, bt = a
+    x1, y1, x2, y2 = max(l, b[0]), max(t, b[1]), min(r, b[2]), min(bt, b[3])
+    if x1 >= x2 or y1 >= y2:
+        return [a]
+    parts = [(l, t, r, y1), (l, y2, r, bt), (l, y1, x1, y2), (x2, y1, r, y2)]
+    return [p for p in parts if p[2] - p[0] > 2 and p[3] - p[1] > 2]    # 1-2 px slivers do not count
+
+
+def visible_rect(hwnd):
+    # window frame without the invisible resize borders
     rc = wintypes.RECT()
-    if not _WU.GetWindowRect(hwnd, ctypes.byref(rc)):
+    dwm = ctypes.windll.dwmapi
+    if dwm.DwmGetWindowAttribute(_VP(hwnd), 9, ctypes.byref(rc), ctypes.sizeof(rc)) != 0:
+        _WU.GetWindowRect(hwnd, ctypes.byref(rc))
+    return rc.left, rc.top, rc.right, rc.bottom
+
+
+def is_solid_window(hwnd):
+    # only a window that really hides what is under it counts (no overlays, hidden or see-through windows)
+    u = ctypes.windll.user32
+    if not u.IsWindowVisible(_VP(hwnd)) or _WU.IsIconic(hwnd):
         return False
-    w, h = rc.right - rc.left, rc.bottom - rc.top
-    if w <= 0 or h <= 0:
+    cloaked = wintypes.DWORD()
+    ctypes.windll.dwmapi.DwmGetWindowAttribute(_VP(hwnd), 14, ctypes.byref(cloaked), 4)
+    ex = _WU.GetWindowLongW(hwnd, -20) & 0xFFFFFFFF
+    if cloaked.value or ex & 0x20:                    # WS_EX_TRANSPARENT
         return False
-    seen = 0
-    for i in range(n):
-        for j in range(n):
-            pt = wintypes.POINT(rc.left + int(w * (i + 0.5) / n), rc.top + int(h * (j + 0.5) / n))
-            top = _WU.WindowFromPoint(pt)
-            if top:
-                root_hwnd = _WU.GetAncestor(top, 2) or top
-                if top == hwnd or root_hwnd == hwnd or root_hwnd in ignore:
-                    seen += 1
-    return seen <= n * n // 20
+    if ex & 0x80000:                                  # WS_EX_LAYERED
+        key, alpha, flags = wintypes.DWORD(), ctypes.c_ubyte(), wintypes.DWORD()
+        if not u.GetLayeredWindowAttributes(_VP(hwnd), ctypes.byref(key), ctypes.byref(alpha), ctypes.byref(flags)):
+            return False
+        if flags.value & 1 or (flags.value & 2 and alpha.value < 255):
+            return False
+    return True
+
+
+def on_screen(rect):
+    # the part of rect that is inside the desktop (all monitors)
+    m = ctypes.windll.user32.GetSystemMetrics
+    x, y = m(76), m(77)
+    return (max(rect[0], x), max(rect[1], y), min(rect[2], x + m(78)), min(rect[3], y + m(79)))
+
+
+def rect_is_hidden(rect, windows):
+    left = [rect]
+    for h in windows:
+        if not left:
+            break
+        if _WU.IsWindow(h) and is_solid_window(h):
+            cover = visible_rect(h)
+            left = [p for a in left for p in subtract_rect(a, cover)]
+    return not left
+
+
+def window_covers(hwnd, ignore=()):
+    # -> (rect, windows above it) when hwnd is COMPLETELY hidden, otherwise None
+    u = ctypes.windll.user32
+    u.GetWindow.restype = _VP
+    rect = on_screen(visible_rect(hwnd))
+    if rect[2] <= rect[0] or rect[3] <= rect[1]:
+        return None
+    above, h = [], u.GetWindow(_VP(hwnd), 3)          # GW_HWNDPREV: the next window up
+    while h and len(above) < 2000:
+        if h not in ignore and is_solid_window(h) and subtract_rect(rect, visible_rect(h)) != [rect]:
+            above.append(h)
+        h = u.GetWindow(_VP(h), 3)
+    return (rect, set(above)) if rect_is_hidden(rect, above) else None
+
+
+def show_again(hwnd):
+    # restore without taking the focus; stays under the active window if that one overlaps it
+    u = ctypes.windll.user32
+    _WU.ShowWindow(hwnd, 4)                           # SW_SHOWNOACTIVATE
+    fg = _WU.GetForegroundWindow()
+    rect = visible_rect(hwnd)
+    flags = 0x0001 | 0x0002 | 0x0010                  # NOSIZE | NOMOVE | NOACTIVATE
+    if fg and fg != hwnd and is_solid_window(fg) and subtract_rect(rect, visible_rect(fg)) != [rect]:
+        u.SetWindowPos(_VP(hwnd), _VP(fg), 0, 0, 0, 0, flags)
+    else:
+        u.SetWindowPos(_VP(hwnd), _VP(-1), 0, 0, 0, 0, flags)
+        u.SetWindowPos(_VP(hwnd), _VP(-2), 0, 0, 0, 0, flags)
 
 
 def focus_window(hwnd):
@@ -1808,6 +1891,45 @@ def list_roblox_pids():
             except ValueError:
                 pass
     return pids
+
+
+def process_born(pid):
+    # start time of a process (unix time) or None; together with the PID it identifies one client
+    if psutil:
+        try:
+            return psutil.Process(pid).create_time()
+        except Exception:
+            return None
+    h = K32.OpenProcess(0x1000, False, pid)
+    if not h:
+        return None
+    t = [wintypes.FILETIME() for _ in range(4)]
+    ok = ctypes.windll.kernel32.GetProcessTimes(_VP(h), *[ctypes.byref(x) for x in t])
+    K32.CloseHandle(h)
+    return ((t[0].dwHighDateTime << 32) + t[0].dwLowDateTime) / 1e7 - 11644473600 if ok else None
+
+
+def accounts_from_logs(born):
+    # {pid: start time} -> {pid: user id}, read from the Roblox log that was opened right after the process started
+    logs = []
+    for path in glob.glob(os.path.join(glob.escape(os.environ.get("LOCALAPPDATA", "")), "Roblox", "logs", "*_Player_*.log")):
+        m = re.search(r"_(\d{8}T\d{6})Z_Player_", os.path.basename(path))
+        if m and "CrashHandler" not in path:
+            logs.append((calendar.timegm(time.strptime(m.group(1), "%Y%m%dT%H%M%S")), path))
+    found = {}
+    for pid, start in born.items():
+        near = [path for t, path in logs if -2 <= t - start <= 30]
+        others = [p for p, b in born.items() if p != pid and abs(b - start) <= 32]
+        if len(near) != 1 or others:    # never guess between two clients started together
+            continue
+        try:
+            with open(near[0], "r", encoding="utf-8", errors="replace") as f:
+                ids = re.findall(r"\buserid:(\d+)", f.read(8 * 1024 * 1024), re.I)
+        except OSError:
+            continue
+        if ids:
+            found[pid] = int(ids[-1])
+    return found
 
 
 class PidProc:
@@ -3109,18 +3231,26 @@ def spawn_multi_holder():
         if os.path.isfile(w):
             exe = w
         cmd = [exe, os.path.abspath(__file__), "--holder"]
+    ready = K32.CreateEventW(None, True, False, "RobloxMultiManagerHolderReady")
+    ctypes.windll.kernel32.ResetEvent(_VP(ready))
     subprocess.Popen(cmd, creationflags=0x00000008 | 0x00000200, stdin=subprocess.DEVNULL,
                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True)
+    K32.WaitForSingleObject(ready, 20000)    # do not let go until the helper holds the objects
+    K32.CloseHandle(ready)
 
 
 def multi_holder():
     quit_evt = K32.CreateEventW(None, True, False, "RobloxMultiManagerQuit")
     lock = K32.CreateMutexW(None, False, "RobloxMultiManagerLock")
-    if K32.WaitForSingleObject(lock, 20000) not in (0, 0x80):   # wait until the closing app has exited
-        return
     m = Multi()
-    m.mutex = K32.CreateMutexW(None, True, "ROBLOX_singletonMutex")
+    m.mutex = K32.CreateMutexW(None, False, "ROBLOX_singletonMutex")
     m.event = K32.CreateEventW(None, True, False, "ROBLOX_singletonEvent")
+    m.mark = K32.CreateEventW(None, True, False, "RobloxMultiManagerOwner")
+    ready = K32.CreateEventW(None, True, False, "RobloxMultiManagerHolderReady")
+    ctypes.windll.kernel32.SetEvent(_VP(ready))
+    if K32.WaitForSingleObject(lock, 30000) not in (0, 0x80):   # wait until the closing app has exited
+        return
+    K32.WaitForSingleObject(m.mutex, 0)    # take over the ownership
     m.lock_cookies()
     idle_since = None
     try:
@@ -3341,11 +3471,11 @@ QLabel#info { border: 1px solid #596176; border-radius: 8px; color: #A7AFC0; fon
 
 /* Buttons */
 QPushButton {
-    background: #1B202B; color: #E8EAF2;
-    border: 1px solid #2B3240; border-radius: 9px;
-    padding: 7px 14px; min-height: 19px;
+    background: #242B39; color: #E8EAF2;
+    border: 1px solid #343C4D; border-radius: 10px;
+    padding: 8px 14px; min-height: 19px; font-weight: 600;
 }
-QPushButton:hover { background: #242B39; border-color: #6550A8; }
+QPushButton:hover { background: #2B3240; border-color: #6550A8; }
 QPushButton:pressed { background: #151923; }
 QPushButton:disabled { color: #596174; background: #151923; border-color: #222834; }
 QPushButton#accent {
@@ -3366,12 +3496,19 @@ QPushButton#range {
 QPushButton#range:hover { background: #202633; color: #F4F4F8; }
 QPushButton#range:checked { background: #2B2342; border-color: #59458D; color: #E8DFFF; }
 
+/* Account toolbar: every control has the same height and corners */
+QPushButton[bar="true"], QLineEdit[bar="true"], QComboBox[bar="true"] {
+    min-height: 36px; max-height: 36px; padding-top: 0; padding-bottom: 0; border-radius: 9px;
+}
+QPushButton[bar="true"] { padding-left: 12px; padding-right: 12px; }
+
 /* Inputs */
 QLineEdit, QComboBox, QPlainTextEdit, QSpinBox {
     background: #10141D; color: #E8EAF2;
     border: 1px solid #2A3140; border-radius: 9px;
-    padding: 7px 9px; min-height: 20px;
+    padding: 9px 12px; min-height: 20px;
 }
+QComboBox { combobox-popup: 0; border-color: #343C4D; border-radius: 10px; padding: 9px 12px; }
 QLineEdit:hover, QComboBox:hover, QSpinBox:hover { border-color: #414B60; }
 QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QPlainTextEdit:focus {
     border: 1px solid #8B5CF6; background: #121722;
@@ -3384,14 +3521,15 @@ QComboBox::drop-down {
 QComboBox::down-arrow { width: 10px; height: 10px; }
 QComboBox QAbstractItemView {
     background: #171C27; color: #E8EAF2; border: 1px solid #343C4D;
-    selection-background-color: #49347B; outline: 0; padding: 4px;
+    border-radius: 10px; outline: 0; padding: 4px;
 }
-QSpinBox { padding-right: 9px; }
+QComboBoxPrivateContainer { background: transparent; border: none; }
+QSpinBox { padding-right: 12px; }
 QSpinBox#joined { border-top-right-radius: 0; border-bottom-right-radius: 0; }
 QToolButton#unit {
     background: #1B202B; color: #A7AFC0; border: 1px solid #2A3140; border-left: none;
     border-radius: 0; border-top-right-radius: 9px; border-bottom-right-radius: 9px;
-    padding: 0; min-height: 34px;
+    padding: 0; min-height: 38px;
 }
 QToolButton#unit:hover { background: #242B39; color: #F4F4F8; }
 QToolButton#unit::menu-indicator { image: none; width: 0; }
@@ -3403,16 +3541,18 @@ QSpinBox::down-button { subcontrol-position: bottom right; border-bottom-right-r
 QSpinBox::up-arrow, QSpinBox::down-arrow { width: 8px; height: 8px; }
 
 /* Checkboxes and radio buttons */
-QCheckBox, QRadioButton { spacing: 8px; }
-QCheckBox::indicator, QRadioButton::indicator {
-    width: 15px; height: 15px; background: #111722;
+QCheckBox, QRadioButton { spacing: 10px; }
+QCheckBox { font-weight: 600; }
+QCheckBox::indicator, QRadioButton::indicator, QListWidget::indicator {
+    width: 16px; height: 16px; background: #111722;
     border: 1px solid #4A5365;
 }
-QCheckBox::indicator { border-radius: 4px; }
+QCheckBox::indicator, QListWidget::indicator { border-radius: 5px; }
 QRadioButton::indicator { border-radius: 8px; }
-QCheckBox::indicator:checked, QRadioButton::indicator:checked {
-    background: #8B5CF6; border: 1px solid #B49AFF;
+QCheckBox::indicator:checked, QListWidget::indicator:checked {
+    background: #E8DFFF; border: 1px solid #E8DFFF;
 }
+QRadioButton::indicator:checked { background: #8B5CF6; border: 1px solid #B49AFF; }
 QCheckBox::indicator:hover, QRadioButton::indicator:hover { border-color: #A78BFA; }
 QCheckBox:disabled, QRadioButton:disabled { color: #596174; }
 
@@ -3446,6 +3586,7 @@ QListWidget::item:selected { background: transparent; color: #FFFFFF; }
 /* Navigation tabs — explicitly paint the bar, not the platform default */
 QTabWidget { background: transparent; border: none; }
 QTabWidget::pane { border: none; background: transparent; top: 0px; }
+QWidget#panel QFrame#card QPlainTextEdit#log { border: none; }
 QTabWidget::tab-bar { background: transparent; border: none; left: 0px; }
 QTabBar { background: transparent; border: none; qproperty-drawBase: 0; }
 QTabBar::tab {
@@ -3477,15 +3618,15 @@ QMenu::item { padding: 7px 22px; border-radius: 5px; }
 QMenu::item:selected { background: #3B2C60; color: #FFFFFF; }
 QProgressBar { background: #202633; border: none; border-radius: 5px; text-align: center; color: #FFFFFF; }
 QProgressBar::chunk { background: #8B5CF6; border-radius: 5px; }
-QToolTip { background: #1B2230; color: #F4F4F8; border: 1px solid #6550A8; padding: 6px; }
+QToolTip { background: #2B303B; color: #F4F4F8; border: 1px solid #414858; padding: 7px 10px; }
 
 /* Scrollbars and splitter */
-QScrollBar:vertical { background: transparent; width: 9px; margin: 2px; }
-QScrollBar::handle:vertical { background: #343D4D; border-radius: 4px; min-height: 28px; }
-QScrollBar::handle:vertical:hover { background: #515D72; }
-QScrollBar::add-line, QScrollBar::sub-line { height: 0; width: 0; }
-QScrollBar:horizontal { background: transparent; height: 9px; margin: 2px; }
-QScrollBar::handle:horizontal { background: #343D4D; border-radius: 4px; min-width: 28px; }
+QScrollBar:vertical { background: transparent; border: none; width: 10px; margin: 0; padding: 2px 3px; }
+QScrollBar::handle:vertical { background: #6550A8; border: none; border-radius: 2px; min-height: 32px; }
+QScrollBar:horizontal { background: transparent; border: none; height: 10px; margin: 0; padding: 3px 2px; }
+QScrollBar::handle:horizontal { background: #6550A8; border: none; border-radius: 2px; min-width: 32px; }
+QScrollBar::handle:vertical:hover, QScrollBar::handle:horizontal:hover { background: #A78BFA; }
+QScrollBar::add-line, QScrollBar::sub-line { height: 0; width: 0; border: none; background: transparent; }
 QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
 QSplitter::handle { background: transparent; width: 8px; }
 QDialog, QScrollArea, QScrollArea > QWidget > QWidget, QTabWidget > QStackedWidget > QWidget {
@@ -3518,14 +3659,14 @@ QSplitter::handle:hover { background: #29213F; }
 @functools.lru_cache(maxsize=None)
 @functools.lru_cache(maxsize=None)
 def check_mark():
-    # white tick drawn once into a temp file: a style sheet can only take an image from a path
-    path = os.path.join(tempfile.gettempdir(), "am_check.png")
+    # thin dark tick drawn once into a temp file: a style sheet can only take an image from a path
+    path = os.path.join(tempfile.gettempdir(), "am_check_thin.png")
     img = QImage(14, 14, QImage.Format_ARGB32)
     img.fill(Qt.transparent)
     p = QPainter(img)
     p.setRenderHint(QPainter.Antialiasing)
-    p.setPen(QPen(QColor("#ffffff"), 2, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
-    p.drawPolyline([QPointF(3, 7.2), QPointF(6, 10), QPointF(11, 4.2)])
+    p.setPen(QPen(QColor("#17141f"), 1.25, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+    p.drawPolyline([QPointF(4, 7.2), QPointF(6.1, 9.2), QPointF(10.2, 4.9)])
     p.end()
     img.save(path)
     return path.replace("\\", "/")
@@ -3547,6 +3688,18 @@ def arrow_mark(up=False):
     return path.replace("\\", "/")
 
 
+def search_icon():
+    img = QImage(32, 32, QImage.Format_ARGB32)
+    img.fill(Qt.transparent)
+    p = QPainter(img)
+    p.setRenderHint(QPainter.Antialiasing)
+    p.setPen(QPen(QColor("#8a91a6"), 2.6, Qt.SolidLine, Qt.RoundCap))
+    p.drawEllipse(QRectF(5, 5, 17, 17))
+    p.drawLine(QPointF(20, 20), QPointF(27, 27))
+    p.end()
+    return QIcon(QPixmap.fromImage(img))
+
+
 # Neutral colors of controls and cards, with the share of the accent mixed into each
 TINTS = {
     # fields, dropdowns, checkboxes
@@ -3565,7 +3718,7 @@ TINTS = {
 
 def theme(a):
     s = STYLE + 'QSpinBox::up-arrow { image: url("%s"); } QSpinBox::down-arrow { image: url("%s"); }' % (
-        arrow_mark(True), arrow_mark()) + 'QComboBox::down-arrow { image: url("%s"); }' % arrow_mark() + 'QCheckBox::indicator:checked { image: url("%s"); }' % check_mark()
+        arrow_mark(True), arrow_mark()) + 'QComboBox::down-arrow { image: url("%s"); }' % arrow_mark() + 'QComboBox::down-arrow:on { image: url("%s"); }' % arrow_mark(True) + 'QCheckBox::indicator:checked, QListWidget::indicator:checked { image: url("%s"); }' % check_mark()
     for old, new in (("#8B5CF6", a), ("#7048D8", mix(a, "#000000", 0.14)),
                      ("#805BE6", mix(a, "#ffffff", 0.08)), ("#5D39BE", mix(a, "#000000", 0.24)),
                      ("#A78BFA", mix(a, "#ffffff", 0.24)), ("#C4B5FD", mix(a, "#ffffff", 0.42)),
@@ -3643,7 +3796,7 @@ QListWidget, QWidget#panel QListWidget, QTableWidget { background: rgba(%(list)s
 QWidget#panel QPlainTextEdit#log { background: rgba(%(log)s,%(f)d); }
 QHeaderView, QHeaderView::section { background: rgba(%(card)s,%(f)d); }
 """ % {"edge": "%d,%d,%d" % _rgb(accent), "a": a, "f": field, "panel": rgb("#11151E"), "card": rgb("#171D28"),
-       "button": rgb("#1B202B"), "field": rgb("#10141D"), "list": rgb("#151A24"), "log": rgb("#090C12")}
+       "button": rgb("#242B39"), "field": rgb("#10141D"), "list": rgb("#151A24"), "log": rgb("#090C12")}
 
 
 def glass(color):
@@ -3847,6 +4000,68 @@ class StatIcon(QLabel):    # the same shapes as draw_icon in the original
                 p.drawRoundedRect(x, top, 4, 25 - top, 1, 1)
 
 
+class LayersLogo(QWidget):    # painted in code, follows the accent color
+    def __init__(self):
+        super().__init__()
+        self.setFixedSize(40, 40)
+
+    def paintEvent(self, _event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        accent = accent_color()
+        fill = QLinearGradient(4, 3, 36, 37)
+        fill.setColorAt(0, QColor(mix(accent, "#ffffff", 0.30)))
+        fill.setColorAt(1, QColor(mix(accent, "#000000", 0.18)))
+        brush = QBrush(fill)
+        p.setPen(QPen(brush, 2, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        p.setBrush(brush)
+        p.drawPolygon([QPointF(20, 3), QPointF(35, 11.5), QPointF(20, 20), QPointF(5, 11.5)])
+        p.setPen(QPen(brush, 4.2, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        p.setBrush(Qt.NoBrush)
+        for y in (20, 28):
+            p.drawPolyline([QPointF(5, y), QPointF(20, y + 8.5), QPointF(35, y)])
+
+
+class StatusPill(QWidget):    # flat pill with a dot: green = on, red = off
+    def __init__(self):
+        super().__init__()
+        self.text, self.on = "", False
+        font = QFont("Segoe UI Semibold")
+        font.setPointSize(9)
+        font.setWeight(QFont.DemiBold)
+        self.setFont(font)
+        self.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
+
+    def set_state(self, on, text):
+        if (on, text) != (self.on, self.text):
+            self.on, self.text = on, text
+            self.updateGeometry()
+            self.update()
+
+    def sizeHint(self):
+        return QSize(self.fontMetrics().horizontalAdvance(self.text) + 40, 26)
+
+    def paintEvent(self, _event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        color = QColor("#2ee88a" if self.on else "#ff5a68")
+        rect = QRectF(self.rect()).adjusted(.5, .5, -.5, -.5)
+        edge = QColor(color)
+        edge.setAlpha(80)
+        p.setPen(QPen(edge, 1))
+        fill = QColor(color)
+        fill.setAlpha(38)
+        p.setBrush(fill)
+        p.drawRoundedRect(rect, rect.height() / 2, rect.height() / 2)
+        # dot and text are centered together
+        left = (self.width() - self.fontMetrics().horizontalAdvance(self.text) - 16) / 2
+        p.setPen(Qt.NoPen)
+        p.setBrush(color)
+        p.drawEllipse(QPointF(left + 4, rect.center().y()), 4, 4)
+        p.setPen(QColor("#d6f5e5" if self.on else "#ffdde0"))
+        p.drawText(rect.adjusted(left + 15.5, 0, 0, 0), Qt.AlignLeft | Qt.AlignVCenter, self.text)
+
+
 def draw_glyph(p, kind, x, y, size, color):
     # Line icons on a 24x24 grid
     p.save()
@@ -3936,6 +4151,38 @@ HINTS = {
     "Plain grey sky": "Replaces the sky with a flat grey one.",
 }
 
+# longer texts for the "i" popups, keyed by checkbox label
+DETAILS = {
+    "Start without sound": "Sets Roblox master volume to 0, handy when many clients run at once. Clients that are already open keep their sound until you restart them. Turn it off to get your previous volume back.",
+    "Remove grass": "Sets the grass draw distance to 0. It only matters in games with terrain grass and lowers GPU load there. Restart running clients to apply.",
+    "Plain grey sky": "Draws a flat grey sky instead of the game's skybox, which saves some GPU and memory. Restart running clients to apply.",
+    "Lowest detail for distant union parts": "Union (CSG) parts switch to their simplest shape at any distance. Less GPU work, but some buildings may look rough.",
+    "Mesh detail": "Forces how detailed meshes are, using the Mesh level below: 1 is the lowest, 5 is the Roblox default.",
+    "FRM quality override": "Forces the internal render quality to the FRM level below (1 to 21), ignoring the in-game quality slider. Lower is lighter.",
+    "Preserve rendering quality with display scaling": "Turns off Roblox DPI scaling, for screens where Windows scaling is above 100%. Restart running clients to apply.",
+    "Ask for administrator rights when the app starts": "Windows asks once when the app opens. After that, features that need administrator rights, such as some memory cleaning, work without more prompts.",
+    "Keep multi-instance active after this app is closed": "A small hidden process stays running, so you can still open several Roblox clients after closing the manager.",
+    "Close the account's old window before launching": "If this account already has a window opened by the manager, it is closed first, so the account never runs twice.",
+    "Refresh cookie before launching (signs out other devices)": "Requests a new login cookie before every launch. It helps against expired logins, but signs the account out in your browser and on other devices.",
+    "Show online / in-game status": "Periodically asks Roblox whether each account is offline, online or in a game and colors it in the list.",
+    "Check all saved logins when the app starts": "Tests every saved cookie at startup and marks the accounts that need you to log in again.",
+    "Relaunch if it left the game (needs auto relaunch)": "If the window is open but Roblox reports the account is not in a game on two checks in a row, the client is closed and launched again.",
+    "Stop after several failed relaunches": "Gives up on an account once it reaches the number of attempts set below, instead of relaunching it forever.",
+    "Block your input while Anti-AFK works": "Locks keyboard and mouse for the short moment the manager switches windows, so your typing does not land in Roblox.",
+    "Close button hides to tray": "The X button only hides the window. The app keeps running next to the clock, so auto relaunch and Anti-AFK continue.",
+    "Anti-AFK": "Regularly sends a small action to every Roblox window so you are not kicked after 20 idle minutes. The interval and the action can be changed.",
+    "Efficiency mode for all Roblox clients": "Like Efficiency mode in Task Manager: Roblox runs on efficient cores with low CPU and memory priority. Good for background accounts, the game may feel slower.",
+    "Auto-clean when RAM is high": "Runs memory cleaning by itself when usage goes above the limit set below, at most once a minute.",
+    "Trim running programs (working sets)": "Asks running programs to release memory they are not using right now. They may take a moment to load it back.",
+    "Empty the system file cache": "Drops files Windows keeps in RAM for faster reuse. Needs administrator rights.",
+    "Flush modified pages": "Writes changed memory pages to disk so that RAM can be reused. Needs administrator rights.",
+    "Apply automatically after launch": "Every client you launch gets the Process priority chosen above. Clients already running are changed with the button below.",
+    "Keep all Roblox clients light": "Keeps applying low-load limits to every client, including the CPU cap below. Meant for AFK farming, the games will run slower.",
+    "Enable Discord webhook": "Sends messages about the events you pick below to your Discord channel through a webhook link.",
+    "Attach screenshots to the report": "Adds pictures of the Roblox windows to each timed report. Minimized windows cannot be captured.",
+    "Listen for commands": "A Discord bot reads commands from your channel. Only the user IDs you list can control the manager.",
+}
+
 # Accent color cached here: delegates must not read the settings file on every repaint
 LOOK = {}
 
@@ -3983,11 +4230,17 @@ def paint_card(w):
     edge = QColor(mix("#171b24", accent, 0.30) if hover else accent)
     if not hover:
         edge.setAlpha(75 if w.objectName() == "panel" else 65)
+    area = w.rect()
+    if w.objectName() == "card":
+        # close the frame at the edge of a scrolled page, so a cut card still looks whole
+        seen = w.visibleRegion().boundingRect()
+        if not seen.isEmpty():
+            area = QRect(area.left(), seen.top(), area.width(), seen.height())
     p = QPainter(w)
     p.setRenderHint(QPainter.Antialiasing)
     p.setPen(QPen(edge, 1))
     p.setBrush(glass(mix(base, accent, amount)))
-    p.drawRoundedRect(QRectF(w.rect()).adjusted(.5, .5, -.5, -.5), radius, radius)
+    p.drawRoundedRect(QRectF(area).adjusted(.5, .5, -.5, -.5), radius, radius)
     p.end()
 
 
@@ -4015,6 +4268,65 @@ def paint_titlebar(w):
         pass
 
 
+class ComboDelegate(QStyledItemDelegate):
+    # every row keeps the same indent; the current one is highlighted and ticked
+    def __init__(self, combo):
+        super().__init__(combo)
+        self.combo = combo
+
+    def sizeHint(self, option, index):
+        if index.data(Qt.AccessibleDescriptionRole) == "separator":
+            return QSize(0, 9)
+        text = str(index.data(Qt.DisplayRole) or "")
+        icon = 24 if index.data(Qt.DecorationRole) else 0
+        return QSize(option.fontMetrics.horizontalAdvance(text) + icon + 60, 36)
+
+    def paint(self, p, option, index):
+        p.save()
+        p.setRenderHint(QPainter.Antialiasing)
+        rect = option.rect.adjusted(1, 1, -1, -1)
+        if index.data(Qt.AccessibleDescriptionRole) == "separator":
+            p.setPen(QColor(255, 255, 255, 30))
+            p.drawLine(rect.left() + 8, rect.center().y(), rect.right() - 8, rect.center().y())
+            p.restore()
+            return
+        accent = accent_color()
+        current = index.row() == self.combo.currentIndex()
+        hovered = bool(option.state & QStyle.State_Selected)
+        if current or hovered:
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(mix("#171C27", accent, 0.32 if current else 0.18)))
+            p.drawRoundedRect(QRectF(rect), 7, 7)
+        left = rect.left() + 11
+        icon = index.data(Qt.DecorationRole)
+        if isinstance(icon, QIcon):
+            icon.paint(p, left, rect.center().y() - 8, 16, 16)
+            left += 24
+        font = QFont(option.font)
+        font.setBold(current)
+        p.setFont(font)
+        p.setPen(QColor("#E8EAF2" if option.state & QStyle.State_Enabled else "#5E6677"))
+        width = max(0, rect.right() - left - 30)
+        text = p.fontMetrics().elidedText(str(index.data(Qt.DisplayRole) or ""), Qt.ElideRight, width)
+        p.drawText(QRect(left, rect.top(), width, rect.height()), Qt.AlignLeft | Qt.AlignVCenter, text)
+        if current:
+            x, y = rect.right() - 18, rect.center().y()
+            p.setPen(QPen(QColor(mix(accent, "#ffffff", 0.45)), 1.6, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            p.drawPolyline([QPointF(x, y), QPointF(x + 3, y + 3), QPointF(x + 9, y - 4)])
+        p.restore()
+
+
+def style_combo(combo):
+    if combo.property("listed"):
+        return
+    combo.setProperty("listed", True)
+    combo.setItemDelegate(ComboDelegate(combo))
+    # a transparent popup window lets the list have rounded corners
+    popup = combo.view().window()
+    popup.setWindowFlags(Qt.Popup | Qt.FramelessWindowHint | Qt.NoDropShadowWindowHint)
+    popup.setAttribute(Qt.WA_TranslucentBackground)
+
+
 class Skin(QObject):
     def __init__(self, base):
         super().__init__()
@@ -4031,6 +4343,8 @@ class Skin(QObject):
                 obj.setAttribute(Qt.WA_Hover)
             paint_titlebar(obj)
             self.paint(obj)
+            if isinstance(obj, QComboBox):
+                style_combo(obj)
         return False
 
     def paint(self, w):
@@ -4197,6 +4511,14 @@ def compact(root):
                 spring = True
             if not isinstance(w, (QPushButton, QComboBox, QLineEdit, QSpinBox)) or w.property("wide"):
                 continue
+            if isinstance(layout, QFormLayout) and isinstance(w, QComboBox):
+                layout.setFieldGrowthPolicy(QFormLayout.ExpandingFieldsGrow)
+                w.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+                w.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+                w.setMinimumContentsLength(10)
+                w.setMinimumWidth(130)
+                w.setMaximumWidth(520)
+                continue
             found = True
             if w.maximumWidth() == 16777215:    # widgets with their own width limit stay as they are
                 if isinstance(w, (QComboBox, QLineEdit)):
@@ -4317,10 +4639,11 @@ class PageIcon(QWidget):
 
 def section_widget(text):
     box = QWidget()
+    box.setProperty("section_head", True)
     line = QHBoxLayout(box)
     line.setContentsMargins(0, 14, 6, 6)
     line.setSpacing(10)
-    rule = QFrame()
+    rule = QFrame(objectName="rule")
     rule.setFixedHeight(1)
     rule.setStyleSheet("background: #262c39")
     line.addWidget(PageIcon(text, 24), 0, Qt.AlignVCenter)
@@ -4343,6 +4666,126 @@ def make_sections(page):
             label.deleteLater()
 
 
+class SectionCards(QObject):
+    # paints a rounded card behind every section of a vertical page, widgets are not moved
+    def __init__(self, page, heads):
+        super().__init__(page)
+        self.page, self.heads = page, heads
+        for head in heads:
+            head.layout().setContentsMargins(0, 22, 0, 6)
+            rule = head.findChild(QFrame, "rule")
+            rule.hide()
+            head.layout().addStretch(1)
+        margins = page.layout().contentsMargins()
+        page.layout().setContentsMargins(24, margins.top(), 24, 20)
+        form = page.layout()
+        if isinstance(form, QFormLayout):
+            form.setLabelAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+            form.setVerticalSpacing(10)
+        page.installEventFilter(self)
+
+    def eventFilter(self, obj, event):
+        if event.type() == QEvent.LayoutRequest:
+            obj.update()
+        elif event.type() == QEvent.Paint:
+            self.paint()
+        return False
+
+    def paint(self):
+        heads = sorted((h for h in self.heads if h.isVisibleTo(self.page)), key=lambda h: h.y())
+        if not heads:
+            return
+        shown = [w.geometry().bottom() for w in self.page.findChildren(QWidget, options=Qt.FindDirectChildrenOnly)
+                 if w.isVisibleTo(self.page) and not w.isWindow()]
+        # cards are closed at the edges of the scrolled view, so a cut card still looks whole
+        seen = self.page.visibleRegion().boundingRect()
+        accent = accent_color()
+        p = QPainter(self.page)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(QPen(QColor(mix("#293242", accent, 0.35)), 1))
+        p.setBrush(glass(mix("#171D28", accent, 0.07)))
+        for n, head in enumerate(heads):
+            top = head.y() + 10
+            bottom = heads[n + 1].y() - 2 if n + 1 < len(heads) else max(shown) + 14
+            if not seen.isEmpty():
+                top, bottom = max(top, seen.top()), min(bottom, seen.bottom())
+            if bottom > top:
+                p.drawRoundedRect(QRectF(8.5, top + 0.5, self.page.width() - 17, bottom - top), 13, 13)
+        p.end()
+
+
+def card_sections(page):
+    layout = page.layout()
+    if not isinstance(layout, (QFormLayout, QVBoxLayout)):
+        return
+    heads = [w for w in page.findChildren(QWidget, options=Qt.FindDirectChildrenOnly)
+             if w.property("section_head") and layout.indexOf(w) >= 0]
+    if heads:
+        SectionCards(page, heads)
+
+
+class FlowLayout(QLayout):    # widgets go left to right and wrap to the next line when the tab is narrow
+    def __init__(self, parent=None, spacing=8):
+        super().__init__(parent)
+        self.items = []
+        self.setSpacing(spacing)
+
+    def addItem(self, item):
+        self.items.append(item)
+
+    def count(self):
+        return len(self.items)
+
+    def itemAt(self, i):
+        return self.items[i] if 0 <= i < len(self.items) else None
+
+    def takeAt(self, i):
+        return self.items.pop(i) if 0 <= i < len(self.items) else None
+
+    def expandingDirections(self):
+        return Qt.Orientation(0)
+
+    def hasHeightForWidth(self):
+        return True
+
+    def heightForWidth(self, width):
+        return self.arrange(QRect(0, 0, width, 0), False)
+
+    def setGeometry(self, rect):
+        super().setGeometry(rect)
+        self.arrange(rect, True)
+
+    def sizeHint(self):
+        shown = [i for i in self.items if not i.isEmpty()]
+        m = self.contentsMargins()
+        width = sum(i.sizeHint().width() for i in shown) + self.spacing() * max(0, len(shown) - 1)
+        height = max((i.sizeHint().height() for i in shown), default=0)
+        return QSize(width + m.left() + m.right(), height + m.top() + m.bottom())
+
+    def minimumSize(self):
+        size = QSize()
+        for item in self.items:
+            size = size.expandedTo(item.minimumSize())
+        m = self.contentsMargins()
+        return size + QSize(m.left() + m.right(), m.top() + m.bottom())
+
+    def arrange(self, rect, apply):
+        m = self.contentsMargins()
+        area = rect.adjusted(m.left(), m.top(), -m.right(), -m.bottom())
+        x, y, line = area.x(), area.y(), 0
+        for item in self.items:
+            if item.isEmpty():
+                continue
+            size = item.sizeHint()
+            if line and x + size.width() > area.x() + area.width():
+                x, y, line = area.x(), y + line + self.spacing(), 0
+            if apply:
+                item.setGeometry(QRect(QPoint(x, y), size))
+            x += size.width() + self.spacing()
+            line = max(line, size.height())
+        return y + line - rect.y() + m.bottom()
+
+
 def join_button_rows(page):
     # consecutive single buttons of a form become one horizontal row
     form = page.layout()
@@ -4358,15 +4801,103 @@ def join_button_rows(page):
             run.append(item.widget())
         if len(run) > 1:
             holder = QWidget()
-            line = QHBoxLayout(holder)
+            line = FlowLayout(holder, 10)
             line.setContentsMargins(0, 2, 0, 2)
-            line.setSpacing(16)
             for button in run:
                 form.takeRow(row)
                 line.addWidget(button)
-            line.addStretch(1)
             form.insertRow(row, holder)
         row += 1
+
+
+class TipBox(QLabel):
+    # a style sheet background is not painted on a translucent window, so draw it here
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(QPen(QColor("#414858"), 1))
+        p.setBrush(QColor("#2B303B"))
+        p.drawRoundedRect(QRectF(self.rect()).adjusted(.5, .5, -.5, -.5), 9, 9)
+        p.end()
+        super().paintEvent(event)
+
+
+class InfoDot(QWidget):
+    # painted "i" (exactly centered) with its own popup, shown on hover or click
+    def __init__(self, tip):
+        super().__init__()
+        self.tip, self.popup = tip, None
+        self.setFixedSize(14, 14)
+        self.setCursor(Qt.PointingHandCursor)
+
+    def paintEvent(self, _event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        color = QColor(mix(accent_color(), "#ffffff", 0.55) if self.underMouse() else "#8a91a6")
+        p.setPen(QPen(color, 1))
+        p.drawEllipse(QRectF(0.5, 0.5, 13, 13))
+        p.setPen(QPen(color, 1.6, Qt.SolidLine, Qt.RoundCap))
+        p.drawPoint(QPointF(7, 4.3))
+        p.drawLine(QPointF(7, 6.6), QPointF(7, 10))
+
+    def open_tip(self):
+        if self.popup is None:
+            self.popup = TipBox(self.tip, self)
+            self.popup.setTextFormat(Qt.PlainText)
+            self.popup.setWindowFlags(Qt.ToolTip | Qt.FramelessWindowHint | Qt.NoDropShadowWindowHint)
+            # the transparent window keeps the rounded corners clean
+            self.popup.setAttribute(Qt.WA_TranslucentBackground)
+            self.popup.setProperty("swatch", True)
+            self.popup.setStyleSheet("background: transparent; color: #F4F4F8; border: none; padding: 8px 12px;")
+        self.popup.ensurePolished()
+        width = self.popup.fontMetrics().horizontalAdvance(self.tip) + 30
+        self.popup.setWordWrap(width > 300)
+        width = min(300, width)
+        self.popup.setFixedWidth(width)
+        self.popup.setFixedHeight(self.popup.heightForWidth(width) if width == 300 else self.popup.sizeHint().height())
+        pos = self.mapToGlobal(QPoint(0, self.height() + 6))
+        screen = self.screen().availableGeometry()
+        x = max(screen.left(), min(pos.x(), screen.right() - width))
+        y = pos.y()
+        if y + self.popup.height() > screen.bottom():
+            y = self.mapToGlobal(QPoint(0, 0)).y() - self.popup.height() - 6
+        self.popup.move(x, y)
+        self.popup.show()
+
+    def close_tip(self):
+        if self.popup is not None:
+            self.popup.hide()
+
+    def enterEvent(self, _event):
+        self.update()
+        self.open_tip()
+
+    def leaveEvent(self, _event):
+        self.update()
+        self.close_tip()
+
+    def mousePressEvent(self, _event):
+        self.open_tip()
+
+    def hideEvent(self, _event):
+        self.close_tip()
+
+
+def align_labels(root):
+    # QFormLayout keeps labels at the top of a row: give each label the height of its field
+    for form in root.findChildren(QFormLayout):
+        for row in range(form.rowCount()):
+            label = form.itemAt(row, QFormLayout.LabelRole)
+            field = form.itemAt(row, QFormLayout.FieldRole)
+            if not label or not field or not isinstance(label.widget(), QLabel) or not field.widget():
+                continue
+            if isinstance(field.widget(), QPlainTextEdit):
+                continue
+            field.widget().ensurePolished()
+            for child in field.widget().findChildren(QWidget):
+                child.ensurePolished()
+            label.widget().setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+            label.widget().setMinimumHeight(max(40, field.widget().sizeHint().height()))
 
 
 def add_info_icons(page):
@@ -4382,9 +4913,7 @@ def add_info_icons(page):
         line = QHBoxLayout(holder)
         line.setContentsMargins(0, 0, 0, 0)
         line.setSpacing(10)
-        icon = QLabel("i", objectName="info", alignment=Qt.AlignCenter)
-        icon.setFixedSize(16, 16)
-        icon.setToolTip(tip)
+        icon = InfoDot(DETAILS.get(box.text(), tip))
         line.addWidget(box)
         line.addWidget(icon)
         line.addStretch(1)
@@ -4414,6 +4943,7 @@ def decorate(tabs):
         join_button_rows(page)
         make_sections(page)
         add_info_icons(page)
+        card_sections(page)
         if name not in SUBTITLES:
             continue
         if name == "Help":
@@ -4596,6 +5126,14 @@ class RowDelegate(QStyledItemDelegate):
         sel = bool(option.state & QStyle.State_Selected)
         hov = bool(option.state & QStyle.State_MouseOver)
         card = r.adjusted(4, 6, -4, -7)
+        full = QRect(card)
+        seen = option.widget.viewport().rect() if option.widget else r
+        card.setTop(max(card.top(), seen.top()))
+        card.setBottom(min(card.bottom(), seen.bottom()))
+        r = r.intersected(seen.adjusted(0, 0, 0, 2))
+        if card.height() < 4:
+            p.restore()
+            return
         if sel:
             box(r.adjusted(0, 0, 0, -2), 17, blend(under, accent, 0.18))
             box(r.adjusted(2, 2, -2, -4), 15, blend(under, accent, 0.30))
@@ -4606,6 +5144,8 @@ class RowDelegate(QStyledItemDelegate):
         box(card, 13, glass(fill), edge)
         p.setPen(blend(fill, light, 0.12))
         p.drawLine(card.left() + 14, card.top() + 1, card.right() - 14, card.top() + 1)
+        p.setClipRect(card.adjusted(0, 1, 0, -1))    # content stays inside the closed frame
+        card = full
         if sel:
             box(QRect(card.left() + 1, card.top() + 14, 4, card.height() - 28), 2, QColor(light))
 
@@ -4622,7 +5162,7 @@ class RowDelegate(QStyledItemDelegate):
             clip = QPainterPath()
             clip.addEllipse(face)
             p.save()
-            p.setClipPath(clip)
+            p.setClipPath(clip, Qt.IntersectClip)
             icon.paint(p, face)
             p.restore()
         p.setBrush(Qt.NoBrush)
@@ -4638,22 +5178,24 @@ class RowDelegate(QStyledItemDelegate):
             p.setFont(semi)
             w = p.fontMetrics().horizontalAdvance(status) + 37
             pill_left = right - w
-            box(QRect(pill_left, mid - 23, w, 23), 11.5, blend(fill, tint, 0.16), blend(fill, tint, 0.42))
+            box(QRect(pill_left, mid - 12, w, 24), 12, blend(fill, tint, 0.16), blend(fill, tint, 0.42))
             p.setBrush(QColor(tint))
             p.setPen(Qt.NoPen)
-            p.drawEllipse(pill_left + 12, mid - 15, 6, 6)
-            text(pill_left + 25, mid - 12, status, QColor(ink), semi, w - 25)
-        text(x, mid - 12, index.data(Qt.DisplayRole), QColor("#e9ecf3"), QFont("Segoe UI", 9, QFont.Bold),
-             pill_left - x - 16)
-        name, _, used = index.data(Qt.UserRole + 1).partition("   ")
-        used_w = text(x, mid + 11, name, QColor("#8a91a6"), small, right - x)
-        if used:
-            text(x + used_w + 10, mid + 11, used, blend("#8a91a6", fill, 0.4), small, right - x - used_w - 10)
+            p.drawEllipse(pill_left + 12, mid - 3, 6, 6)
+            text(pill_left + 25, mid, status, QColor(ink), semi, w - 25)
+        # three lines next to the avatar, the status pill is centered on the right
+        room = pill_left - x - 16
+        text(x, mid - 19, index.data(Qt.DisplayRole), QColor("#e9ecf3"), QFont("Segoe UI", 9, QFont.Bold), room)
+        name, _, rest = index.data(Qt.UserRole + 1).partition("   ")
+        text(x, mid, name, QColor("#8a91a6"), small, room)
+        parts = [x.strip() for x in rest.split("   ") if x.strip()]
+        parts = [v[0].upper() + v[1:] if v.startswith(("used ", "never ")) else v for v in parts]
+        text(x, mid + 18, "  \u00b7  ".join(parts), blend("#8a91a6", fill, 0.35), small, room)
         p.restore()
 
 
 def am_row_height():
-    return 82
+    return 92
 
 
 class Chart(QFrame):
@@ -4847,7 +5389,7 @@ class Shot(QWidget):
     def __init__(self):
         super().__init__()
         self.picture, self.chip = None, ""
-        self.setMinimumSize(200, 156)
+        self.setMinimumSize(120, 120)
 
     def paintEvent(self, _event):
         p = QPainter(self)
@@ -4919,6 +5461,18 @@ class MonCard(QFrame):
             head.addWidget(self.chart)
             head.addWidget(more)
             self.setLayout(head)
+        self.grid = grid
+        self.name.setMinimumWidth(50)
+        self.setMinimumWidth(280)    # may get narrower than its content: resizeEvent hides the extras
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        width = event.size().width()
+        if self.grid:
+            self.chart.setVisible(width >= 400)
+        else:
+            for widget, need in ((self.chart, 760), (self.note, 620), (self.ram, 480)):
+                widget.setVisible(width >= need)
 
     def show_data(self, name, state, note, cpu, mem, history, icon):
         self.name.setText(name)
@@ -5219,6 +5773,9 @@ class LayoutPreview(QWidget):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
+        height = max(180, min(480, int(self.width() * 0.42)))
+        if height != self.height():
+            self.setFixedHeight(height)
         self.sync(snap=True)
 
     def face(self, pid, side):
@@ -5263,10 +5820,10 @@ class LayoutPreview(QWidget):
         if not self.acts:
             card = QRectF(0, 0, 310, 92)
             card.moveCenter(QRectF(self.rect()).center())
-            fill = QColor(mix("#120f1f", accent_color(), 0.14))
+            fill = QColor(mix("#15171b", accent_color(), 0.10))
             fill.setAlpha(235)
             p.setBrush(fill)
-            p.setPen(QColor(mix("#120f1f", accent_color(), 0.45)))
+            p.setPen(QColor(mix("#15171b", accent_color(), 0.45)))
             p.drawRoundedRect(card, 10, 10)
             # small monitor above the text
             x, y = card.center().x(), card.top() + 12
@@ -5275,11 +5832,11 @@ class LayoutPreview(QWidget):
             p.drawRoundedRect(QRectF(x - 11, y, 22, 15), 2, 2)
             p.drawLine(QPointF(x, y + 16), QPointF(x, y + 20))
             p.drawLine(QPointF(x - 6, y + 20), QPointF(x + 6, y + 20))
-            p.setPen(QColor("#f1eefb"))
+            p.setPen(QColor("#f2f3f5"))
             p.setFont(QFont("Segoe UI Semibold", 10))
             p.drawText(QRectF(card.left(), card.top() + 39, card.width(), 24), Qt.AlignCenter,
                        "No Roblox windows found")
-            p.setPen(QColor("#aaa3c2"))
+            p.setPen(QColor("#a9adb8"))
             p.setFont(QFont("Segoe UI", 8))
             p.drawText(QRectF(card.left(), card.top() + 63, card.width(), 20), Qt.AlignCenter,
                        "Launch an account and its window appears here.")
@@ -5292,7 +5849,7 @@ class LayoutPreview(QWidget):
         shape.addRoundedRect(frame, 12, 12)
         p.save()
         p.setClipPath(shape)
-        p.fillPath(shape, QColor(mix("#07060d", accent, 0.07)))
+        p.fillPath(shape, QColor(0, 0, 0, 70))
         w, h = float(self.width()), float(self.height())
 
         def tint(alpha):
@@ -5421,6 +5978,18 @@ class LayoutPreview(QWidget):
 
 class PresetList(QListWidget):
     # one shared backdrop behind all preset cards, the same waves as the Layout preview
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        QTimer.singleShot(0, self.fit_buttons)    # after the cards got their new width
+
+    def fit_buttons(self):
+        self.doItemsLayout()
+        for n in range(self.count()):
+            item = self.item(n)
+            widget = self.itemWidget(item)
+            if widget:
+                widget.setGeometry(self.visualItemRect(item))
+
     def paintEvent(self, event):
         p = QPainter(self.viewport())
         p.setRenderHint(QPainter.Antialiasing)
@@ -5440,6 +6009,9 @@ class PresetDelegate(QStyledItemDelegate):
 
     def sizeHint(self, option, index):
         return QSize(200, 104)
+
+    def updateEditorGeometry(self, editor, option, index):
+        editor.setGeometry(option.rect)    # the buttons stay inside the card when it gets narrower
 
     def paint(self, p, option, index):
         preset = index.data(Qt.UserRole)
@@ -5475,29 +6047,32 @@ class PresetDelegate(QStyledItemDelegate):
         bold.setBold(True)
         p.setFont(bold)
         p.setPen(QColor("#e9ecf3"))
-        p.drawText(QRect(left, card.top() + 10, card.width() - 440, 24), Qt.AlignVCenter,
-                   p.fontMetrics().elidedText(preset["name"], Qt.ElideRight, card.width() - 440))
+        wide = card.width() >= 660    # a narrow card drops the middle column
+        room = max(60, card.right() - left - (440 - 94 if wide else 250))
+        p.drawText(QRect(left, card.top() + 10, room, 24), Qt.AlignVCenter,
+                   p.fontMetrics().elidedText(preset["name"], Qt.ElideRight, room))
         p.setFont(option.font)
-        info = QRect(card.right() - 420, card.top() + 24, 190, 24)
-        p.setFont(bold)
-        p.setPen(QColor("#e9ecf3"))
-        p.drawText(info, Qt.AlignRight | Qt.AlignVCenter,
-                   "%d account(s)" % len(ids) if ids else "selected accounts")
-        p.setFont(option.font)
-        p.setPen(QColor("#a2a9bd"))
-        saved = preset.get("saved")
-        date = time.strftime("%Y-%m-%d %H:%M", time.localtime(saved)) if saved else "-"
-        line = info.translated(0, 28)
-        p.drawText(line, Qt.AlignRight | Qt.AlignVCenter, date)
-        cal = QRect(line.right() - p.fontMetrics().horizontalAdvance(date) - 20, line.center().y() - 6, 12, 12)
-        p.setBrush(Qt.NoBrush)
-        p.drawRoundedRect(cal, 2, 2)
-        p.drawLine(cal.left(), cal.top() + 4, cal.right(), cal.top() + 4)
-        for dx in (3, 9):
-            p.drawLine(cal.left() + dx, cal.top() - 2, cal.left() + dx, cal.top() + 1)
+        if wide:
+            info = QRect(card.right() - 420, card.top() + 24, 190, 24)
+            p.setFont(bold)
+            p.setPen(QColor("#e9ecf3"))
+            p.drawText(info, Qt.AlignRight | Qt.AlignVCenter,
+                       "%d account(s)" % len(ids) if ids else "selected accounts")
+            p.setFont(option.font)
+            p.setPen(QColor("#a2a9bd"))
+            saved = preset.get("saved")
+            date = time.strftime("%Y-%m-%d %H:%M", time.localtime(saved)) if saved else "-"
+            line = info.translated(0, 28)
+            p.drawText(line, Qt.AlignRight | Qt.AlignVCenter, date)
+            cal = QRect(line.right() - p.fontMetrics().horizontalAdvance(date) - 20, line.center().y() - 6, 12, 12)
+            p.setBrush(Qt.NoBrush)
+            p.drawRoundedRect(cal, 2, 2)
+            p.drawLine(cal.left(), cal.top() + 4, cal.right(), cal.top() + 4)
+            for dx in (3, 9):
+                p.drawLine(cal.left() + dx, cal.top() - 2, cal.left() + dx, cal.top() + 1)
 
         names = {a["id"]: a["name"] for a in self.window.accounts}
-        fit = max(1, (card.right() - left - 470) // 20)
+        fit = max(1, (card.right() - left - (470 if wide else 300)) // 20)
         for k, uid in enumerate(ids[:fit]):
             face = QRect(left + k * 20, card.top() + 56, 28, 28)
             circle = QPainterPath()
@@ -5611,13 +6186,28 @@ class LayoutKeeper:
         # until it has been visible once (exempt is cleared then), after that it can be minimized again.
         # The cell of a minimized window stays reserved (self.lay_home).
         covered_prev, iconic_prev, exempt = set(), set(), set()
+        hidden = {}    # hwnd we minimized -> (its rect, the windows that covered it)
         while not self.stopping:
             time.sleep(1)
             try:
                 cfg = dict(LAYOUT_DEFAULTS, **(self.settings.get("layout") or {}))
                 if not cfg.get("hide_covered"):
                     covered_prev, exempt = set(), set()
+                    hidden.clear()
                     continue
+                if not (AFK_STATE["busy"] or time.time() - AFK_STATE["done"] < 4):
+                    for hwnd, (rect, covers) in list(hidden.items()):
+                        if not _WU.IsWindow(hwnd) or not _WU.IsIconic(hwnd):
+                            del hidden[hwnd]          # closed, or the user opened it
+                            continue
+                        fg = _WU.GetForegroundWindow()
+                        if fg and fg != hwnd and is_solid_window(fg):
+                            covers.add(fg)            # another app may now be the one in front
+                        if not rect_is_hidden(rect, covers):
+                            show_again(hwnd)
+                            del hidden[hwnd]
+                            iconic_prev.discard(hwnd)
+                            self.log("Restored a Roblox window that is no longer covered.")
                 if self.launching or not _WU.GetForegroundWindow():
                     covered_prev = set()
                     continue
@@ -5646,7 +6236,7 @@ class LayoutKeeper:
                         continue
                     if w["pid"] in self.lay_excl:
                         continue
-                    covered = window_is_covered(hwnd, ignore=live)
+                    covered = window_covers(hwnd, ignore=live)
                     if hwnd in exempt and not covered:
                         # the window was visible after the user restored it: auto-hide applies to it again
                         exempt.discard(hwnd)
@@ -5654,6 +6244,8 @@ class LayoutKeeper:
                         continue
                     if covered:
                         now_covered.add(hwnd)
+                        if hwnd in covered_prev:
+                            hidden[hwnd] = covered
                 rects = {w["hwnd"]: w["rect"] for w in wins}
                 for hwnd in now_covered & covered_prev:
                     self.lay_home[hwnd] = rects[hwnd]
@@ -5663,6 +6255,7 @@ class LayoutKeeper:
                         self.log("Minimized a covered Roblox window (hwnd %s)." % hwnd)
                     else:
                         self.lay_home.pop(hwnd, None)
+                        hidden.pop(hwnd, None)
                         self.log("Could not minimize a covered Roblox window - run this app as administrator.")
                 iconic_prev = iconic
                 covered_prev = now_covered - iconic
@@ -6290,10 +6883,12 @@ class Window(QWidget):
         brand = QFrame(objectName="card")
         brand_line = QHBoxLayout(brand)
         brand_line.setContentsMargins(14, 10, 18, 10)
-        logo = label("A", "logo")
-        logo.setFixedSize(38, 38)
-        logo.setAlignment(Qt.AlignCenter)
-        brand_line.addWidget(logo)
+        brand_line.setSpacing(12)
+        brand_line.addWidget(LayersLogo())
+        divider = QFrame()
+        divider.setFixedSize(1, 38)
+        divider.setStyleSheet("background: rgba(255, 255, 255, 45);")
+        brand_line.addWidget(divider)
         brand_line.addWidget(label("<span style='font:14pt \"Segoe UI Semibold\"'>Account Manager</span><br>"
                             "<span style='font-size:8pt;color:#a9c0ff'>by fi6ka</span>"))
         top.addWidget(brand)
@@ -6310,12 +6905,12 @@ class Window(QWidget):
             self.stats[key] = value
             self.stat_cards.append(card)
             top.addWidget(card, 1)
-        self.badge = QLabel()
-        self.badge.setAlignment(Qt.AlignCenter)
+        self.badge = StatusPill()
         status_card = QFrame(objectName="card")
         status = QVBoxLayout(status_card)
-        status.setContentsMargins(14, 8, 14, 8)
-        status.addWidget(self.badge, 0, Qt.AlignHCenter)
+        status.setContentsMargins(8, 6, 8, 6)
+        status.setSpacing(4)
+        status.addWidget(self.badge)
         status.addWidget(label("Launch Roblox only from this app.", "dim"), 0, Qt.AlignHCenter)
         top.addWidget(status_card)
         self.macro = None
@@ -6326,36 +6921,52 @@ class Window(QWidget):
         split.addWidget(left)
         split.addWidget(right)
         root = QVBoxLayout(left)
-        root.setContentsMargins(16, 16, 16, 16)
+        root.setContentsMargins(10, 12, 10, 12)
 
-        def row(items):
-            line = QHBoxLayout()
-            for text, slot in items:
-                b = QPushButton(text)
-                if text in ("Add", "Launch selected"):
-                    b.setObjectName("accent")
-                elif text in ("Remove", "Stop all"):
-                    b.setObjectName("danger")
-                b.clicked.connect(lambda _=False, f=slot: f())
-                line.addWidget(b)
-            line.addStretch(1)
-            root.addLayout(line)
+        def card_dock():
+            frame = QFrame(objectName="card")
+            lines = QVBoxLayout(frame)
+            lines.setContentsMargins(8, 8, 8, 8)
+            lines.setSpacing(8)
+            holder = QHBoxLayout()    # side margins line the card up with the account rows
+            holder.setContentsMargins(4, 0, 4, 0)
+            holder.addWidget(frame)
+            return holder, lines
 
-        row((("Add", self.add_login), ("Edit", self.edit), ("Remove", self.remove), ("Check", self.check),
-             ("More", lambda: self.show_menu(QCursor.pos()))))
+        def bar(widget):
+            widget.setProperty("bar", True)
+            return widget
+
+        def bar_button(text, slot, name=""):
+            b = bar(QPushButton(text, objectName=name))
+            b.setCursor(Qt.PointingHandCursor)
+            b.clicked.connect(lambda _=False: slot())
+            return b
+
+        top_holder, top_lines = card_dock()
+        actions = QHBoxLayout()
+        actions.setSpacing(6)
+        for text, slot, name in (("Add", self.add_login, "accent"), ("Edit", self.edit, ""),
+                                 ("Check", self.check, ""), ("More", lambda: self.show_menu(QCursor.pos()), ""),
+                                 ("Remove", self.remove, "danger")):
+            actions.addWidget(bar_button(text, slot, name))
+        actions.addStretch(1)
+        top_lines.addLayout(actions)
+
         filters = QHBoxLayout()
-        self.search = QLineEdit()
+        filters.setSpacing(8)
+        self.search = bar(QLineEdit(placeholderText="Search accounts..."))
         self.search.setMinimumWidth(110)
-        filters.addWidget(QLabel("Search", objectName="dim"))
-        self.group = QComboBox()
-        filters.addWidget(self.search)
-        filters.addWidget(QLabel("Group", objectName="dim"))
+        self.search.addAction(search_icon(), QLineEdit.LeadingPosition)
+        self.group = bar(QComboBox())
+        self.group.setSizeAdjustPolicy(QComboBox.AdjustToContents)
+        self.group.setMinimumWidth(112)
+        self.group.setMaximumWidth(170)
+        filters.addWidget(self.search, 1)
         filters.addWidget(self.group)
-        refresh = QPushButton("List", objectName="accent")
-        refresh.clicked.connect(lambda _=False: self.refresh())
-        filters.addWidget(refresh)
-        filters.addStretch(1)
-        root.addLayout(filters)
+        filters.addWidget(bar_button("List", self.refresh, "accent"))
+        top_lines.addLayout(filters)
+        root.addLayout(top_holder)
         self.list = QListWidget(objectName="accounts")
         self.list.setSelectionMode(QAbstractItemView.ExtendedSelection)
         self.list.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
@@ -6365,9 +6976,26 @@ class Window(QWidget):
         self.list.setContextMenuPolicy(Qt.CustomContextMenu)
         self.list.customContextMenuRequested.connect(lambda pos: self.show_menu(self.list.viewport().mapToGlobal(pos)))
         root.addWidget(self.list, 1)
-        row((("Launch selected", lambda: self.start_launch(self.selected())),
-             ("Launch all", lambda: self.start_launch(list(self.accounts))), ("Stop all", self.stop_all),
-             ("Up", lambda: self.move_selected(-1)), ("Down", lambda: self.move_selected(1))))
+        bottom_holder, bottom_lines = card_dock()
+        launch = QHBoxLayout()
+        launch.setSpacing(6)
+        for text, slot, name in (("Launch selected", lambda: self.start_launch(self.selected()), "accent"),
+                                 ("Launch all", lambda: self.start_launch(list(self.accounts)), ""),
+                                 ("Stop all", self.stop_all, "danger"),
+                                 ("Up", lambda: self.move_selected(-1), ""),
+                                 ("Down", lambda: self.move_selected(1), "")):
+            launch.addWidget(bar_button(text, slot, name))
+        launch.addStretch(1)
+        bottom_lines.addLayout(launch)
+        root.addLayout(bottom_holder)
+
+        def fit_rows(_low=0, high=0):
+            right = 4 + (self.list.verticalScrollBar().sizeHint().width() if high > 0 else 0)
+            top_holder.setContentsMargins(4, 0, right, 0)
+            bottom_holder.setContentsMargins(4, 0, right, 0)
+
+        self.list.verticalScrollBar().rangeChanged.connect(fit_rows)
+        self.list.verticalScrollBar().valueChanged.connect(lambda _: self.list.viewport().update())
 
         side = QVBoxLayout(right)
         side.setContentsMargins(18, 16, 18, 16)
@@ -6377,16 +7005,41 @@ class Window(QWidget):
         tabs.setMovable(False)
         tabs.tabBar().setExpanding(False)
         side.addWidget(tabs, 1)
+        side.addSpacing(8)
+        dock = QFrame(objectName="card")    # the log sits in its own card, apart from the scrolling page
+        dock_line = QVBoxLayout(dock)
+        dock_line.setContentsMargins(8, 6, 8, 6)
+        dock_line.setSpacing(4)
         log_toggle = QToolButton(objectName="logtoggle", checkable=True)
         log_toggle.setText("Activity log (everything the app does is written here)")
         log_toggle.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
         log_toggle.setCursor(Qt.PointingHandCursor)
-        side.addWidget(log_toggle)
+        dock_line.addWidget(log_toggle)
         self.logbox = QPlainTextEdit(readOnly=True)
         self.logbox.setObjectName("log")
-        self.logbox.setFixedHeight(118)
+        self.logbox.setFixedHeight(82)
         self.logbox.setMaximumBlockCount(500)
-        side.addWidget(self.logbox)
+        dock_line.addWidget(self.logbox)
+        dock_row = QHBoxLayout()
+        dock_row.addWidget(dock)
+        side.addLayout(dock_row)
+
+        def fit_dock():
+            # the log card takes the same left and right edges as the cards of the open page
+            page = tabs.currentWidget()
+            scroll = page if isinstance(page, QScrollArea) else page and page.findChild(QScrollArea)
+            body = scroll.widget() if scroll else None
+            spans = [(c.mapTo(right, QPoint(0, 0)).x(), c.width())
+                     for c in body.findChildren(QFrame, "card") if c.isVisible()] if body else []
+            if body and body.findChild(SectionCards):    # painted 8 px inside the page
+                spans.append((body.mapTo(right, QPoint(0, 0)).x() + 8, body.width() - 16))
+            if spans:
+                edge = side.contentsMargins()
+                dock_row.setContentsMargins(
+                    min(x for x, _ in spans) - edge.left(), 0,
+                    right.width() - edge.right() - max(x + width for x, width in spans), 0)
+
+        QTimer(self, interval=200, timeout=fit_dock).start()
 
         def show_log(visible):
             log_toggle.setArrowType(Qt.DownArrow if visible else Qt.RightArrow)
@@ -6414,9 +7067,13 @@ class Window(QWidget):
         threading.Thread(target=self.throttle_loop, daemon=True).start()
         threading.Thread(target=self.afk_loop, daemon=True).start()
         self.build_home_tab(tabs)
+        for scroll in tabs.findChildren(QScrollArea):
+            if scroll.widget():    # card frames follow the visible part, so repaint them on scroll
+                scroll.verticalScrollBar().valueChanged.connect(lambda _, body=scroll.widget(): body.update())
         add_hints(tabs)
         compact(tabs)
         decorate(tabs)
+        align_labels(tabs)
         tabs.addTab(QWidget(), "Macro")
         previous = [0]
 
@@ -6469,6 +7126,8 @@ class Window(QWidget):
         self.settings = load_settings()
         saved = self.settings.get("launch") or {}
         self.procs, self.stop_flag, self.launching = {}, threading.Event(), False
+        self.clients_saved, self.detect_last = None, 0
+        QTimer.singleShot(0, self.restore_clients)    # after the whole window is built
 
         root.addWidget(page_header("Launch", "Choose where to send the selected accounts.", 0))
         root.addSpacing(4)
@@ -6661,8 +7320,8 @@ class Window(QWidget):
             self.bus.run.emit(lambda: self.use_server(server))
         self.background(work)
 
-    def picker(self, title, width, delegate):
-        dlg = QDialog(self)
+    def picker(self, title, width, delegate, parent=None):
+        dlg = QDialog(parent or self)
         dlg.setWindowTitle(title)
         dlg.resize(width, 620)
         dlg.setMinimumSize(440, 380)
@@ -6695,8 +7354,8 @@ class Window(QWidget):
         picture.loadFromData(data)
         return QIcon(picture)
 
-    def search_game(self):
-        dlg, top, status, grid = self.picker("Search game", 780, GameDelegate)
+    def search_game(self, parent=None, on_pick=None):
+        dlg, top, status, grid = self.picker("Search game", 780, GameDelegate, parent)
         query = QLineEdit()
         go = QPushButton("Search", objectName="accent", autoDefault=False)
         top.addWidget(query, 1)
@@ -6756,15 +7415,18 @@ class Window(QWidget):
         token[0] += 1
         if picked:
             game = grid.currentItem().data(TILE_ROLE)
+        if picked and on_pick:
+            on_pick(game["place"])
+        elif picked:
             self.place.setCurrentText(game["place"])
             if self.mode_key() not in ("game", "server"):
                 self.radios["game"].setChecked(True)
             self.log("Game selected: %s (%s)" % (game["name"], game["place"]))
         dlg.deleteLater()
 
-    def pick_server(self):
-        dlg, top, status, grid = self.picker("Pick server", 900, ServerDelegate)
-        place_edit = QLineEdit(self.values["game"], placeholderText="Place ID or link")
+    def pick_server(self, parent=None, place_text=None, on_pick=None):
+        dlg, top, status, grid = self.picker("Pick server", 900, ServerDelegate, parent)
+        place_edit = QLineEdit(self.values["game"] if place_text is None else place_text, placeholderText="Place ID or link")
         refresh = QPushButton("Refresh", objectName="accent", autoDefault=False)
         sort = QComboBox()
         sort.addItems(["Most players", "Fewest players", "Best ping"])
@@ -6821,7 +7483,9 @@ class Window(QWidget):
         load()
         picked = dlg.exec() and grid.currentItem()
         token[0] += 1
-        if picked:
+        if picked and on_pick:
+            on_pick(place_edit.text(), grid.currentItem().data(TILE_ROLE))
+        elif picked:
             self.place.setCurrentText(place_edit.text())
             self.use_server(grid.currentItem().data(TILE_ROLE))
         dlg.deleteLater()
@@ -6926,17 +7590,17 @@ class Window(QWidget):
         scroll = QScrollArea(widgetResizable=True, frameShape=QFrame.NoFrame)
         scroll.setWidget(page)
         tabs.addTab(scroll, "Appearance")
+        page.setMinimumWidth(300)    # the page follows the window, no sideways scrolling
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
 
         col.addWidget(QLabel("Theme", objectName="section"))
-        grid = QGridLayout()
-        grid.setSpacing(8)
+        grid = FlowLayout(spacing=8)
         self.theme_tiles = []
         for i, (key, title, _accent, colors) in enumerate(THEMES):
             tile = ThemeTile(key, title, colors)
             tile.clicked.connect(lambda _=False, k=key: self.set_theme(k))
-            grid.addWidget(tile, i // 4, i % 4)
+            grid.addWidget(tile)
             self.theme_tiles.append(tile)
-        grid.setColumnStretch(4, 1)
         col.addLayout(grid)
 
         col.addWidget(QLabel("Custom color", objectName="section"))
@@ -6968,13 +7632,15 @@ class Window(QWidget):
             name = QLabel(title)
             name.setFixedWidth(120)
             bar = QSlider(Qt.Horizontal, minimum=low, maximum=high)
-            bar.setFixedWidth(200)
+            bar.setMinimumWidth(60)
+            bar.setMaximumWidth(200)
             value = QLabel()
             bar.valueChanged.connect(lambda v: value.setText("%d%%" % v))
             bar.valueChanged.connect(lambda v: self.change_look(**{key: v}))
-            for w in (name, bar, value):
-                line.addWidget(w)
-            line.addStretch(1)
+            line.addWidget(name)
+            line.addWidget(bar, 1)
+            line.addWidget(value)
+            line.addStretch(0)
             col.addLayout(line)
             self.look_sliders[key] = (bar, value)
 
@@ -6982,6 +7648,7 @@ class Window(QWidget):
 
         col.addWidget(QLabel("Background", objectName="section"))
         self.bg_box = QComboBox()
+        self.bg_box.setMaximumWidth(220)
         for key, title in (("theme", "Theme wallpaper"), ("image", "My picture"), ("none", "Solid dark")):
             self.bg_box.addItem(title, key)
         self.bg_box.activated.connect(lambda _: self.pick_background())
@@ -7161,11 +7828,13 @@ class Window(QWidget):
                mix("#171b24", accent, 0.75), accent, accent))
 
     def build_presets_tab(self, tabs):
-        page = QWidget()
+        page = ResizeWatch()
         col = QVBoxLayout(page)
         scroll = QScrollArea(widgetResizable=True, frameShape=QFrame.NoFrame)
         scroll.setWidget(page)
         tabs.addTab(scroll, "Presets")
+        page.setMinimumWidth(300)    # the page follows the window, no sideways scrolling
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.preset_pictures = {}
 
         def heading(text):
@@ -7186,19 +7855,23 @@ class Window(QWidget):
         row.setContentsMargins(14, 12, 14, 12)
         row.setSpacing(14)
         texts = QVBoxLayout()
-        texts.addWidget(QLabel("Save what is running now", objectName="presetTitle"))
-        texts.addWidget(QLabel("Save your current setup as a preset.", objectName="presetDim"))
+        texts.addWidget(QLabel("Save what is running now", objectName="presetTitle", wordWrap=True))
+        texts.addWidget(QLabel("Save your current setup as a preset.", objectName="presetDim", wordWrap=True))
         row.addLayout(texts)
         self.preset_name = QLineEdit(placeholderText="Preset name...")
         row.addWidget(self.preset_name, 1)
         row.addWidget(button("Save as preset", self.save_preset, "presetRun"))
         col.addWidget(bar)
+        # narrow window: the title, the name field and the button go under each other
+        page.resized.connect(lambda width, box=row: box.setDirection(
+            QBoxLayout.TopToBottom if width < 620 else QBoxLayout.LeftToRight))
 
         row = QHBoxLayout()
         row.addWidget(QLabel("Your presets", objectName="presetTitle"))
         row.addStretch(1)
         self.preset_search = QLineEdit(placeholderText="Search preset...")
-        self.preset_search.setFixedWidth(220)
+        self.preset_search.setMinimumWidth(100)
+        self.preset_search.setMaximumWidth(220)
         self.preset_search.textChanged.connect(lambda _: self.filter_presets())
         row.addWidget(self.preset_search)
         sort = button("Sort", lambda: self.preset_sort_menu(sort))
@@ -7214,9 +7887,10 @@ class Window(QWidget):
         self.presets.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.presets.setMouseTracking(True)
         self.presets.setStyleSheet("QListWidget { background: transparent; border: none; padding: 0; }")
-        self.presets.setMinimumHeight(330)
+        self.presets.setMinimumHeight(220)
+        self.presets.setResizeMode(QListWidget.Adjust)    # cards follow the window width
         self.presets.itemDoubleClicked.connect(lambda _: self.edit_preset(self.preset_index()))
-        col.addWidget(self.presets)
+        col.addWidget(self.presets, 1)    # takes all the free height
 
         heading("Options")
         opts = self.preset_options()
@@ -7264,7 +7938,7 @@ class Window(QWidget):
             line.setContentsMargins(0, 0, 18, 0)
             line.addStretch(1)
             for text, tip, name, action in (("Run", "Start this preset", "presetRun", self.run_preset),
-                                            ("Edit", "Change name, picture and accounts", "presetTool",
+                                            ("Edit", "Change name, picture, destination and accounts", "presetTool",
                                              lambda: self.edit_preset(self.preset_index())),
                                             ("\u22ef", "More", "presetTool", None)):
                 b = QPushButton(text, objectName=name)
@@ -7419,23 +8093,46 @@ class Window(QWidget):
         if row is not None and not 0 <= row < len(presets):
             return self.log("Select a preset first.")
         old = presets[row] if row is not None else {}
+        keys = ("mode", "place", "job", "private", "player")
+        current = {"mode": self.mode_key(), "place": self.values["game"], "job": self.job.text(),
+                   "private": self.values["private"], "player": self.values["player"]}
+        start = {k: str(old.get(k, "") if old else current[k]) for k in keys}
         dlg = QDialog(self)
         dlg.setWindowTitle("Edit preset" if old else "New preset")
-        dlg.resize(460, 580)
-        col = QVBoxLayout(dlg)
-        name = QLineEdit(old.get("name", ""), placeholderText="Name")
-        col.addWidget(name)
+        dlg.resize(880, 620)
+        dlg.setMinimumSize(760, 560)
+        root = QVBoxLayout(dlg)
+        root.setContentsMargins(16, 14, 16, 14)
+        root.setSpacing(12)
+
+        def button(text, slot, name=""):
+            b = QPushButton(text, objectName=name, autoDefault=False)
+            b.setProperty("wide", True)
+            b.setMinimumHeight(32)
+            b.clicked.connect(lambda _=False, f=slot: f())
+            return b
+
+        def card(title):
+            frame = QFrame(objectName="card")
+            box = QVBoxLayout(frame)
+            box.setContentsMargins(14, 12, 14, 12)
+            box.setSpacing(10)
+            box.addWidget(QLabel(title, objectName="section"))
+            return frame, box
+
+        # header: picture and name
         image = [old.get("image")]
-        line = QHBoxLayout()
+        header = QHBoxLayout()
+        header.setSpacing(12)
         shown = QLabel(alignment=Qt.AlignCenter)
-        shown.setFixedSize(64, 64)
+        shown.setFixedSize(72, 72)
 
         def preview():
             picture = self.preset_picture(image[0])
             if picture is None:
                 shown.setText("No picture")
             else:
-                shown.setPixmap(picture.scaled(64, 64, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+                shown.setPixmap(picture.scaled(72, 72, Qt.KeepAspectRatio, Qt.SmoothTransformation))
 
         def choose():
             path, _ = QFileDialog.getOpenFileName(dlg, "Choose a picture", "",
@@ -7457,14 +8154,159 @@ class Window(QWidget):
             image[0] = None
             preview()
 
-        line.addWidget(shown)
-        for text, slot in (("Choose...", choose), ("Remove", clear)):
-            b = QPushButton(text, autoDefault=False)
-            b.clicked.connect(lambda _=False, f=slot: f())
-            line.addWidget(b)
-        col.addLayout(line)
+        header.addWidget(shown)
+        titles = QVBoxLayout()
+        name = QLineEdit(old.get("name", ""), placeholderText="Preset name")
+        name.setMinimumHeight(34)
+        titles.addWidget(name)
+        pictures = QHBoxLayout()
+        pictures.addWidget(button("Choose picture...", choose))
+        pictures.addWidget(button("Remove picture", clear))
+        pictures.addStretch(1)
+        titles.addLayout(pictures)
+        header.addLayout(titles, 1)
+        root.addLayout(header)
         preview()
 
+        body = QHBoxLayout()
+        body.setSpacing(12)
+        root.addLayout(body, 1)
+
+        # left card: where the accounts go
+        left, form = card("Destination")
+        body.addWidget(left, 3)
+        cards = QGridLayout()
+        cards.setSpacing(8)
+        modes = {}
+        for n, (key, title, hint) in enumerate((("game", "Join a game", "Any public server"),
+                                                ("server", "Specific server", "By Job ID"),
+                                                ("private", "Private server", "VIP server link"),
+                                                ("player", "Follow a player", "By username"))):
+            modes[key] = ModeCard(title, hint)
+            cards.addWidget(modes[key], n // 2, n % 2)
+        form.addLayout(cards)
+
+        def field(text, value, placeholder, extra=()):
+            box = QWidget()
+            col = QVBoxLayout(box)
+            col.setContentsMargins(0, 0, 0, 0)
+            col.setSpacing(6)
+            col.addWidget(QLabel(text, objectName="dim"))
+            line = QHBoxLayout()
+            edit = QLineEdit(value, placeholderText=placeholder)
+            edit.setMinimumHeight(32)
+            line.addWidget(edit, 1)
+            for title, slot in extra:
+                line.addWidget(button(title, slot))
+            col.addLayout(line)
+            form.addWidget(box)
+            return box, edit
+
+        def server_picked(place_text, server):
+            place.setText(place_text)
+            job.setText(server["id"])
+
+        def random_job():
+            try:
+                target = parse_place(place.text())
+            except RuntimeError as e:
+                return QMessageBox.information(dlg, "Preset", str(e))
+
+            def work():
+                server = random_server(target)
+                self.bus.run.emit(lambda: alive[0] and job.setText(server["id"]))
+            self.background(work)
+
+        place_box, place = field("Place ID or link", start["place"], "1234567 or a game link", (
+            ("Search game...", lambda: self.search_game(dlg, lambda found: place.setText(found))),))
+        job_box, job = field("Job ID", start["job"], "Empty = random server", (
+            ("Random", random_job),
+            ("Pick server...", lambda: self.pick_server(dlg, place.text(), server_picked))))
+        private_box, private = field("Private server link", start["private"],
+                                     ".../games/ID?privateServerLinkCode=...")
+        player_box, player = field("Username", start["player"], "Player to follow")
+
+        game_card = QFrame(objectName="tile")
+        game_line = QHBoxLayout(game_card)
+        game_line.setContentsMargins(10, 8, 10, 8)
+        game_icon = QLabel(alignment=Qt.AlignCenter)
+        game_icon.setFixedSize(52, 52)
+        game_title = QLabel(wordWrap=True)
+        game_title.setTextFormat(Qt.PlainText)
+        game_line.addWidget(game_icon)
+        game_line.addWidget(game_title, 1)
+        form.addWidget(game_card)
+
+        runs = old.get("runs") or {}
+        keep = QCheckBox("Keep each account's own saved server (%d)" % len(runs))
+        keep.setChecked(bool(runs))
+        keep.setVisible(bool(runs))
+        form.addWidget(keep)
+        form.addStretch(1)
+
+        alive, token = [True], [0]
+        lookup = QTimer(dlg, singleShot=True, interval=500)
+
+        def mode():
+            return next(k for k, c in modes.items() if c.isChecked())
+
+        def load_game():
+            token[0] += 1
+            tok = token[0]
+            game_icon.clear()
+            try:
+                target = parse_place(place.text())
+            except RuntimeError:
+                return game_title.setText("No game selected")
+            game_title.setText("Loading...")
+
+            def work():
+                title, url = fetch_place_info(target)
+                try:
+                    data = requests.get(url, headers=UA, timeout=15).content if url else None
+                except requests.RequestException:
+                    data = None
+
+                def show():
+                    if not alive[0] or tok != token[0]:
+                        return
+                    game_title.setText(title or "Place %s" % target)
+                    if data:
+                        game_icon.setPixmap(tile_pixmap(data, 52, 10, game_icon))
+                self.bus.run.emit(show)
+            self.background(work)
+
+        def show_fields():
+            key = mode()
+            place_box.setVisible(key in ("game", "server"))
+            game_card.setVisible(key in ("game", "server"))
+            job_box.setVisible(key == "server")
+            private_box.setVisible(key == "private")
+            player_box.setVisible(key == "player")
+
+        def touched(*_):
+            keep.setChecked(False)
+
+        def mode_changed(on):
+            if on:
+                touched()
+                show_fields()
+
+        modes.get(start["mode"], modes["game"]).setChecked(True)
+        for c in modes.values():
+            c.toggled.connect(mode_changed)
+        for edit in (place, job, private, player):
+            edit.textChanged.connect(touched)
+        place.textChanged.connect(lambda _: lookup.start())
+        lookup.timeout.connect(load_game)
+        show_fields()
+        load_game()
+
+        # right card: accounts
+        right, side = card("Accounts")
+        body.addWidget(right, 2)
+        search = QLineEdit(placeholderText="Search account...")
+        side.addWidget(search)
         accounts = QListWidget()
         old_ids = old.get("accounts") or []
         chosen = old_ids if old else [a["id"] for a in self.selected()]
@@ -7477,36 +8319,87 @@ class Window(QWidget):
             item.setCheckState(Qt.Checked if a["id"] in chosen else Qt.Unchecked)
             if a["id"] in self.icons:
                 item.setIcon(self.icons[a["id"]])
-        col.addWidget(accounts, 1)
-        ok = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
-        ok.accepted.connect(dlg.accept)
-        ok.rejected.connect(dlg.reject)
-        col.addWidget(ok)
+        side.addWidget(accounts, 1)
+        count = QLabel(objectName="dim")
+
+        def picked_ids():
+            return [accounts.item(i).data(Qt.UserRole) for i in range(accounts.count())
+                    if accounts.item(i).checkState() == Qt.Checked]
+
+        def update_count(*_):
+            count.setText("%d selected" % len(picked_ids()))
+
+        def check_all(state):
+            for i in range(accounts.count()):
+                if not accounts.item(i).isHidden():
+                    accounts.item(i).setCheckState(state)
+
+        def filter_accounts(text):
+            wanted = text.strip().lower()
+            for i in range(accounts.count()):
+                accounts.item(i).setHidden(wanted not in accounts.item(i).text().lower())
+
+        accounts.itemChanged.connect(update_count)
+        search.textChanged.connect(filter_accounts)
+        tools = QHBoxLayout()
+        tools.addWidget(count, 1)
+        tools.addWidget(button("All", lambda: check_all(Qt.Checked)))
+        tools.addWidget(button("None", lambda: check_all(Qt.Unchecked)))
+        side.addLayout(tools)
+        update_count()
+
+        footer = QHBoxLayout()
+        footer.addStretch(1)
+        footer.addWidget(button("Cancel", dlg.reject))
+        footer.addWidget(button("Save preset", dlg.accept, "accent"))
+        root.addLayout(footer)
+
+        def problem(values):
+            if values["mode"] in ("game", "server"):
+                try:
+                    parse_place(values["place"])
+                except RuntimeError as e:
+                    return str(e)
+            link = values["private"]
+            if values["mode"] == "private" and not (re.search(r"/games/\d+", link)
+                                                    and "privateServerLinkCode=" in link):
+                return "Enter a full private server link."
+            if values["mode"] == "player" and not values["player"].strip():
+                return "Enter a username to follow."
+            return None
 
         while dlg.exec():
             title = name.text().strip()
-            ids = [accounts.item(i).data(Qt.UserRole) for i in range(accounts.count())
-                   if accounts.item(i).checkState() == Qt.Checked]
+            ids = picked_ids()
             taken = any(x["name"] == title for i, x in enumerate(presets) if i != row)
             if not title or not ids or taken:
                 QMessageBox.information(dlg, "Preset", "Enter a unique name and pick at least one account.")
                 continue
+            values = {"mode": mode(), "place": place.text().strip(), "job": job.text().strip(),
+                      "private": private.text().strip(), "player": player.text().strip()}
+            error = None if keep.isChecked() else problem(values)
+            if error:
+                QMessageBox.information(dlg, "Preset", error)
+                continue
+            preset = dict(old) if old else {
+                "saved": time.time(), "layout": self.layout_config(), "delay": self.delay.text(),
+                "priority": self.settings.get("priority", "Normal"),
+                "auto_prio": bool(self.settings.get("auto_priority"))}
+            preset.update(name=title, accounts=ids, image=image[0])
+            if keep.isChecked():
+                preset["runs"] = {u: r for u, r in runs.items() if str(u) in {str(i) for i in ids}}
+            else:
+                changed = bool(runs) or not old or any(values[k] != start[k] for k in keys)
+                preset.update(values, runs={}, manual=changed or bool(old.get("manual")))
             if old:
-                preset = dict(old)
-                preset.update(name=title, accounts=ids, image=image[0])
+                if load_settings().get("startup_preset") == old["name"]:
+                    self.save_value(None, "startup_preset", title)
                 presets[row] = preset
             else:
-                preset = self.snapshot(title) if self.selected() else None
-                preset = preset or {"name": title, "saved": time.time(), "mode": self.mode_key(),
-                                    "place": self.values["game"], "job": self.job.text(),
-                                    "private": self.values["private"], "player": self.values["player"],
-                                    "layout": self.layout_config(), "delay": self.delay.text()}
-                preset.update(accounts=ids, image=image[0],
-                              runs={u: r for u, r in (preset.get("runs") or {}).items()
-                                    if str(u) in {str(i) for i in ids}})
                 presets.append(preset)
             self.store_presets(presets)
             break
+        alive[0] = False
         dlg.deleteLater()
 
     def run_preset(self):
@@ -7730,6 +8623,8 @@ class Window(QWidget):
         scroll = QScrollArea(widgetResizable=True, frameShape=QFrame.NoFrame)
         scroll.setWidget(page)
         tabs.addTab(scroll, "Performance")
+        page.setMinimumWidth(300)    # the page follows the window, no sideways scrolling
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         perf = self.perf()
         self.throttle, self.thr_lock = Throttle(), threading.Lock()
         self.mem = Cleaner(self)
@@ -8420,8 +9315,72 @@ class Window(QWidget):
                 self.launching = False
             stop.wait(5)
 
+    def restore_clients(self):
+        # clients that were already running before this start of the manager
+        try:
+            with open(CLIENTS_FILE, "r", encoding="utf-8") as f:
+                saved = json.load(f)
+        except (OSError, ValueError):
+            saved = {}
+        for pid in list_roblox_pids():
+            rec = saved.get(str(pid))
+            born = process_born(pid)
+            if not rec or born is None or abs(born - rec["born"]) > 2:
+                continue                              # the PID now belongs to another process
+            a = next((a for a in self.accounts if a["id"] == rec["uid"]), None)
+            if a:
+                self.adopt_client(a, pid, born)
+                if rec.get("params"):
+                    self.wanted[a["id"]] = (a, rec["params"], rec.get("desc", ""))
+        self.clients_saved = {}
+        self.refresh()
+
+    def adopt_client(self, a, pid, born):
+        self.procs[a["id"]] = PidProc(pid)
+        self.launched[a["id"]] = born
+
+    def save_clients(self):
+        if self.clients_saved is None:
+            return                                    # not restored yet: do not overwrite the file
+        data = {}
+        for uid, proc in list(self.procs.items()):
+            born = process_born(proc.pid)
+            if born is not None:
+                run = self.wanted.get(uid)
+                data[str(proc.pid)] = {"uid": uid, "born": born, "params": run[1] if run else None,
+                                       "desc": run[2] if run else ""}
+        if data == self.clients_saved:
+            return
+        try:
+            os.makedirs(APP_DIR, exist_ok=True)
+            with open(CLIENTS_FILE, "w", encoding="utf-8") as f:
+                json.dump(data, f)
+            self.clients_saved = data
+        except OSError as e:
+            self.log("Could not save the client list: %s" % e)
+
+    def detect_clients(self):
+        known = {p.pid for p in list(self.procs.values())}
+        born = {pid: process_born(pid) for pid in list_roblox_pids()}
+        born = {pid: b for pid, b in born.items() if b is not None}
+        found = {pid: uid for pid, uid in accounts_from_logs(born).items() if pid not in known}
+
+        def apply():
+            for pid, uid in found.items():
+                a = next((a for a in self.accounts if a["id"] == uid), None)
+                if a and uid not in self.procs and not self.launching:
+                    self.adopt_client(a, pid, born[pid])
+                    self.log("[%s] recognized an already running client" % a["name"])
+                    self.refresh()
+        if found:
+            self.bus.run.emit(apply)
+
     def tick(self):
         self.sess_beat()
+        self.save_clients()
+        if not self.launching and time.time() - self.detect_last > 10:
+            self.detect_last = time.time()
+            self.background(self.detect_clients)
         self.update_home()
         if not self.multi.active and not self.launching and not list_roblox_pids():
             if self.multi.start():
@@ -8484,7 +9443,7 @@ class Window(QWidget):
                 self.bus.run.emit(lambda: (self.multi.stop(), self.multi.start()))
                 stop.wait(1.5)
             # a saved server id is only used with "Rejoin the exact same servers"
-            exact = not preset or opts["rejoin_exact"]
+            exact = not preset or opts["rejoin_exact"] or preset.get("manual")
             if not exact and fields[0] == "server":
                 fields = ("game",) + fields[1:]
             common = None
@@ -8579,6 +9538,8 @@ class Window(QWidget):
         scroll = QScrollArea(widgetResizable=True, frameShape=QFrame.NoFrame)
         scroll.setWidget(page)
         tabs.addTab(scroll, "Layout")
+        page.setMinimumWidth(300)    # the page follows the window, no sideways scrolling
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         cfg = self.lay_cfg = dict(LAYOUT_DEFAULTS, **(self.settings.get("layout") or {}))
         self.lay_orig, self.lay_order, self.lay_excluded, self.lay_big = {}, [], set(), {}
         self.lay_lock, self.hotkeys = threading.RLock(), []
@@ -8595,12 +9556,7 @@ class Window(QWidget):
             col.addWidget(section_widget(value))
 
         def info(tip):
-            icon = QLabel("i")
-            icon.setFixedSize(16, 16)
-            icon.setAlignment(Qt.AlignCenter)
-            icon.setStyleSheet("QLabel { border: 1px solid #8a91a6; border-radius: 8px; color: #8a91a6; }")
-            icon.setToolTip("<qt>%s</qt>" % tip)
-            return icon
+            return InfoDot(tip)
 
         def line(*widgets):    # controls keep their own width, the free space stays on the right
             row = QHBoxLayout()
@@ -8636,7 +9592,8 @@ class Window(QWidget):
         for n, m in enumerate(list_monitors()):
             self.monitor.addItem("Monitor %d - %d \u00d7 %d" % (n + 1, m["w"], m["h"]))
         self.monitor.setCurrentIndex(min(cfg["monitor"], self.monitor.count() - 1))
-        self.monitor.setFixedWidth(290)
+        self.monitor.setMinimumWidth(160)
+        self.monitor.setMaximumWidth(290)
         self.monitor.setFocusPolicy(Qt.StrongFocus)
         line(QLabel("Monitor"), self.monitor, info("The screen the windows are spread over."))
         check("full_monitor", "Cover the taskbar (use the whole monitor)",
@@ -8862,12 +9819,14 @@ class Window(QWidget):
                mix("#171b24", accent, 0.55), accent))
 
     def build_monitor_tab(self, tabs):
-        page = QWidget()
+        page = ResizeWatch()
         col = QVBoxLayout(page)
         col.setSpacing(10)
         scroll = QScrollArea(widgetResizable=True, frameShape=QFrame.NoFrame)
         scroll.setWidget(page)
         tabs.addTab(scroll, "Monitor")
+        page.setMinimumWidth(300)    # the page follows the window, no sideways scrolling
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         accent = accent_color()
         self.monitor_box = page
         page.setProperty("swatch", True)
@@ -8906,6 +9865,7 @@ class Window(QWidget):
         self.stats_timer.start()
         tabs.currentChanged.connect(lambda _: self.update_cards())
         self.update_monitor()
+        page.resized.connect(lambda _: QTimer.singleShot(0, self.update_cards))    # reflow at once
 
     def change_monitor(self, key, value):
         self.save_value(None, key, value)
@@ -8988,7 +9948,8 @@ class Window(QWidget):
         grid = self.mon_view == "grid"
         per_row = 1
         if grid:
-            per_row = self.settings.get("mon_per_row", 0) or max(1, self.monitor_page.viewport().width() // 470)
+            fits = max(1, self.monitor_page.viewport().width() // 430)
+            per_row = min(self.settings.get("mon_per_row", 0) or fits, fits)    # never wider than the window
         layout_key = (grid, per_row, tuple(keys))
         if layout_key != self.grid_key:
             rebuild = self.grid_key is None or self.grid_key[0] != grid
@@ -9049,9 +10010,7 @@ class Window(QWidget):
 
     def update_monitor(self):
         on = self.multi.active
-        self.badge.setText("Multi-instance: ACTIVE" if on else "Multi-instance: NOT ACTIVE")
-        self.badge.setStyleSheet("background: %s; color: #ffffff; font-weight: bold; border-radius: 12px; "
-                                 "padding: 6px 14px;" % ("#1f9d57" if on else "#d93d42"))
+        self.badge.set_state(on, "Multi-instance: ACTIVE" if on else "Multi-instance: NOT ACTIVE")
         alive = {uid for uid, p in self.procs.items() if p.poll() is None}
         if alive != getattr(self, "shown_alive", set()):
             self.shown_alive = alive
@@ -9130,11 +10089,16 @@ class Window(QWidget):
         for uid in list(self.sess_open):
             self.sess_close(uid)
         save_sessions(self.stats_db)
+        self.save_clients()
         self.tray.hide()
         self.stop_flag.set()
         self.closing.set()
         for thread in self.hotkeys:
             thread.stop()
+        keep = ((self.options()["keep_multi"] or self.upd_restart)    # an update never drops multi-instance
+                and self.multi.active and list_roblox_pids())
+        if keep:
+            spawn_multi_holder()    # before our own handles are closed
         self.multi.stop()
         if self.mem.helper:
             try:
@@ -9143,8 +10107,6 @@ class Window(QWidget):
                 pass
         if self.macro:
             self.macro.shutdown()
-        if self.options()["keep_multi"] and list_roblox_pids():
-            spawn_multi_holder()    # keeps the running clients alive after the window is closed
         event.accept()
 
     def log(self, text):
@@ -9216,18 +10178,24 @@ class Window(QWidget):
         scroll = QScrollArea(widgetResizable=True, frameShape=QFrame.NoFrame)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         scroll.setWidget(page)
+        page.setMinimumWidth(300)    # the page follows the window, no sideways scrolling
         tabs.insertTab(0, scroll, "Home")
         col.addWidget(page_header("Home", "Your accounts and how long they have been farming.", 0))
         self.home_info = QLabel(wordWrap=True)
         self.home_info.setStyleSheet("color: #8a91a6")
         col.addWidget(self.home_info)
 
-        row = QHBoxLayout()
+        bar = FlowLayout(spacing=12)
+        actions, ranges = QWidget(), QWidget()
+        row = QHBoxLayout(actions)
+        row.setContentsMargins(0, 0, 0, 0)
         for text, slot in (("Add account", self.add_login), ("Check cookies", self.check)):
             b = QPushButton(text, objectName="accent" if text == "Add account" else "")
             b.clicked.connect(lambda _=False, f=slot: f())
             row.addWidget(b)
-        row.addStretch(1)
+        bar.addWidget(actions)
+        row = QHBoxLayout(ranges)
+        row.setContentsMargins(0, 0, 0, 0)
         shown = QLabel("Show")
         shown.setStyleSheet("color: #8a91a6")
         row.addWidget(shown)
@@ -9242,9 +10210,10 @@ class Window(QWidget):
             b.clicked.connect(lambda _=False, k=key: self.change_range(k))
             self.range_group.addButton(b)
             row.addWidget(b)
-        col.addLayout(row)
+        bar.addWidget(ranges)
+        col.addLayout(bar)
 
-        tiles = QHBoxLayout()    # all five tiles stay in one line and share the width equally
+        tiles = QGridLayout()    # five tiles in a line, fewer per line when the tab is narrow
         tiles.setSpacing(8)
         self.tiles = {}
         for key, caption in (("total", "Time in game"), ("count", "Sessions"), ("avg", "Average session"),
@@ -9272,8 +10241,9 @@ class Window(QWidget):
             foot.addWidget(tile.delta)
             inner.addLayout(foot)
             self.tiles[key] = tile
-            tiles.addWidget(tile, 1)
+            tiles.addWidget(tile, 0, len(self.tiles) - 1)
         col.addLayout(tiles)
+        self.tile_cols = 5
 
         self.charts = [
             Chart("Time in game per day", "Hours your accounts spent in a game - hover a bar for the exact time.",
@@ -9292,6 +10262,15 @@ class Window(QWidget):
         def relayout(width):    # 2 columns when wide, 1 when narrow (with a margin so it never flickers)
             for tile in self.tiles.values():
                 tile.icon.setVisible(width >= 900)
+            per_line = 5 if width >= 560 else 3 if width >= 390 else 2
+            if per_line != self.tile_cols:
+                self.tile_cols = per_line
+                for tile in self.tiles.values():
+                    tiles.removeWidget(tile)
+                for c in range(5):
+                    tiles.setColumnStretch(c, 1 if c < per_line else 0)
+                for i, tile in enumerate(self.tiles.values()):
+                    tiles.addWidget(tile, i // per_line, i % per_line)
             cols = 2 if width >= (740 if self.chart_cols == 2 else 780) else 1
             if cols == self.chart_cols:
                 return
@@ -9579,13 +10558,20 @@ class Window(QWidget):
         accs = self.selected()
         if len(accs) != 1:
             return self.log("Select exactly one account to re-login.")
-        self.log("Opening the login window...")
-        self.background(self.login_worker, accs[0]["id"], accs[0]["name"])
+        self.open_login(accs[0]["id"], accs[0]["name"])
 
     # ----- adding accounts -----
+    login_busy = False    # only one login window at a time
+
     def add_login(self):
+        self.open_login()
+
+    def open_login(self, expect=None, username=""):
+        if self.login_busy:
+            return self.log("The login window is already open.")
+        self.login_busy = True
         self.log("Opening the login window...")
-        self.background(self.login_worker)
+        self.background(self.login_worker, expect, username)
 
     def login_worker(self, expect=None, username=""):
         fd, tmp = tempfile.mkstemp(suffix=".txt")
@@ -9593,6 +10579,7 @@ class Window(QWidget):
         try:
             # the same login window the old program uses, in its own process
             done = subprocess.run([sys.executable] + ([] if getattr(sys, "frozen", False) else [os.path.abspath(__file__)]) + ["--login", tmp, username], stderr=subprocess.PIPE, text=True)
+            self.login_busy = False
             with open(tmp, encoding="utf-8") as f:
                 raw = f.read().strip()
             if not raw:
@@ -9605,6 +10592,7 @@ class Window(QWidget):
                 data = {"cookie": raw}
             self.finish_add(data.get("cookie", "").strip(), data.get("password", ""), expect)
         finally:
+            self.login_busy = False
             os.remove(tmp)
 
     def add_cookie(self):
@@ -9652,6 +10640,7 @@ class Window(QWidget):
         ok.accepted.connect(dlg.accept)
         ok.rejected.connect(dlg.reject)
         form.addRow(ok)
+        align_labels(dlg)
         if dlg.exec():
             for a in accs:
                 a["group"] = group.text().strip()
@@ -9731,6 +10720,7 @@ def main():
     app.installEventFilter(app.skin)
     # closes the old program (or its hidden helper), so only one of them writes the files
     try:
+        adopt_singletons()
         quit_event, _lock = take_over_previous()
     except RuntimeError as e:
         QMessageBox.warning(None, "Account Manager", str(e))
