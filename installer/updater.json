@@ -2,8 +2,8 @@
   "name": "Account Manager",
   "version": "1.1.4",
   "download": "https://github.com/Fishka132312/Roblox-Account-Manager/raw/main/installer/AccountManager.zip",
-  "sha256": "371407e68edb6f8c00681c13fe7a17a1392d9caad3e8e8420c559376e899db9f",
-  "size": 69498535,
+  "sha256": "d4a7c726f305f095eabea66858e4761981d97db377a0f1d00ca75b8454cdf39e",
+  "size": 69503247,
   "changelog": [
     "Updated GUI design",
     "Fixed duplicate Roblox instances launching with the same account; fixed Alt+Tab visibility behavior — Roblox is now hidden only when another application is in fullscreen mode"
