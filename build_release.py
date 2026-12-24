@@ -1,4 +1,5 @@
 import ctypes
+import datetime
 import hashlib
 import json
 import os
@@ -33,13 +34,14 @@ def sha256_of(path):
     return h.hexdigest()
 
 
-def write_updater(version, notes, exe_path):
+def write_updater(version, date, notes, exe_path):
     data = {}
     if os.path.isfile(JSON_PATH):
         with open(JSON_PATH, "r", encoding="utf-8") as f:
             data = json.load(f)
     data["name"] = "Account Manager"
     data["version"] = version
+    data["date"] = date
     data.setdefault("download", "https://github.com/Fishka132312/Roblox-Account-Manager/raw/main/installer/AccountManager.zip")
     data["exe_sha256"] = sha256_of(exe_path)
     data["changelog"] = notes
@@ -60,10 +62,11 @@ def next_version():
     return ".".join(map(str, parts))
 
 
-def set_version(version):
+def set_version(version, date):
     with open(SOURCE, "r", encoding="utf-8", newline="") as f:
         text = f.read()
     new = re.sub(r'^APP_VERSION = "[\d.]+"', 'APP_VERSION = "%s"' % version, text, count=1, flags=re.M)
+    new = re.sub(r'^APP_DATE = "[\d.]*"', 'APP_DATE = "%s"' % date, new, count=1, flags=re.M)
     with open(SOURCE, "w", encoding="utf-8", newline="") as f:
         f.write(new)
     return text
@@ -75,14 +78,15 @@ def main():
     args = sys.argv[1:]
     version = args.pop(0) if args and re.fullmatch(r"\d+(\.\d+)+", args[0]) else next_version()
     notes = args
-    old_source = set_version(version)
+    date = datetime.date.today().strftime("%d.%m.%Y")
+    old_source = set_version(version, date)
     try:
         exe_path = build_exe()
     except BaseException:
         with open(SOURCE, "w", encoding="utf-8", newline="") as f:
             f.write(old_source)    # nothing was built, keep the old number
         raise
-    write_updater(version, notes, exe_path)
+    write_updater(version, date, notes, exe_path)
     size_mb = os.path.getsize(exe_path) / 1048576
     ctypes.windll.user32.MessageBoxW(0, "Release %s is ready.\nExe: %.1f MB\nCommit and push the installer folder, GitHub will build the zip." % (version, size_mb),
                                      "Account Manager", 0x40)

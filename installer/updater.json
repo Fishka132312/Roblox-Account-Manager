@@ -1,12 +1,13 @@
 {
   "name": "Account Manager",
-  "version": "1.1.3",
+  "version": "1.1.4",
   "download": "https://github.com/Fishka132312/Roblox-Account-Manager/raw/main/installer/AccountManager.zip",
   "sha256": "465b8675c5155c48fbb9cd1bcbc61ea20383e8700f8d92edabafd6a011c7a7e7",
   "size": 69466646,
   "changelog": [
-    "Rewritten on PySide6: no more flicker or lag when resizing or maximizing the window",
-    "Smoother and faster interface; improved Roblox stability, responsive layouts, avatar loading, preset game selection, and UI design"
+    "Updated GUI design",
+    "Fixed duplicate Roblox instances launching with the same account; fixed Alt+Tab visibility behavior — Roblox is now hidden only when another application is in fullscreen mode"
   ],
-  "exe_sha256": "d9711b000fc6cc8a5e84511fd46225dc3cf777accf2a6a67e725381509fd80dc"
+  "exe_sha256": "209cf11631269b0fc03a7e007b891108d1363f3b8c41374a90ec2886e080e917",
+  "date": "24.12.2026"
 }

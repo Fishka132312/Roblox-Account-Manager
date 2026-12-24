@@ -1,3 +1,4 @@
+import datetime
 import hashlib
 import json
 import os
@@ -37,6 +38,7 @@ def main():
     # A new exe uploaded without a new version number: raise the last number
     if data.get("exe_sha256") not in (None, exe_hash):
         data["version"] = bump(data["version"])
+        data["date"] = datetime.date.today().strftime("%d.%m.%Y")
     data["exe_sha256"] = exe_hash
     data["sha256"] = sha256_of(ZIP_PATH)
     data["size"] = os.path.getsize(ZIP_PATH)

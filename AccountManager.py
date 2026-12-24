@@ -16,7 +16,7 @@ from types import SimpleNamespace
 from concurrent.futures import ThreadPoolExecutor
 
 from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QLinearGradient, QRadialGradient, QBrush, QColor, QCursor, QFont, QIcon, QImage, QPainter, QPainterPath, QPen, QPixmap
+from PySide6.QtGui import QKeySequence, QShortcut, QLinearGradient, QRadialGradient, QBrush, QColor, QCursor, QFont, QIcon, QImage, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import (QAbstractButton, QBoxLayout, QSlider,
                                QAbstractSpinBox, QAbstractItemView, QApplication, QComboBox, QDialog, QDialogButtonBox, QFormLayout,
                                QHBoxLayout, QInputDialog, QLayout, QLineEdit, QListWidget, QListWidgetItem, QMessageBox, QTabBar,
@@ -74,7 +74,8 @@ ACCOUNTS_FILE = os.path.join(APP_DIR, "accounts.json")
 LOGIN_LOG = os.path.join(APP_DIR, "login_error.log")
 
 
-APP_VERSION = "1.1.3"    # raised by build_release.py
+APP_VERSION = "1.1.4"    # raised by build_release.py
+APP_DATE = "24.12.2026"    # release date, set by build_release.py
 
 
 SETTINGS_FILE = os.path.join(APP_DIR, "settings.json")
@@ -1115,7 +1116,41 @@ def rect_is_hidden(rect, windows):
     return not left
 
 
-def window_covers(hwnd, ignore=()):
+# Alt+Tab, Task View and the desktop fill the screen too, but they are not applications
+SHELL_CLASSES = {"XamlExplorerHostIslandWindow", "MultitaskingViewFrame", "TaskSwitcherWnd",
+                 "TaskSwitcherOverlayWnd", "ForegroundStaging", "Progman", "WorkerW"}
+
+
+def alt_tab_active():
+    if _WU.GetAsyncKeyState(0x12) & 0x8000:           # Alt is held down
+        return True
+    fg = _WU.GetForegroundWindow()
+    if not fg:
+        return False
+    buf = ctypes.create_unicode_buffer(256)
+    ctypes.windll.user32.GetClassNameW(_VP(fg), buf, 256)
+    return buf.value in SHELL_CLASSES - {"Progman", "WorkerW"}
+
+
+def is_fullscreen_app(hwnd, roblox_pids):
+    # a non-Roblox window that is maximized or full screen on one of the monitors
+    buf = ctypes.create_unicode_buffer(256)
+    ctypes.windll.user32.GetClassNameW(_VP(hwnd), buf, 256)
+    if buf.value in SHELL_CLASSES:
+        return False
+    pid = wintypes.DWORD(0)
+    _WU.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+    if pid.value in roblox_pids or not is_solid_window(hwnd):
+        return False
+    l, t, r, b = visible_rect(hwnd)
+    for m in list_monitors():
+        wl, wt, wr, wb = m["work"]
+        if l <= wl + 2 and t <= wt + 2 and r >= wr - 2 and b >= wb - 2:
+            return True
+    return False
+
+
+def window_covers(hwnd, roblox_pids, ignore=()):
     # -> (rect, windows above it) when hwnd is COMPLETELY hidden, otherwise None
     u = ctypes.windll.user32
     u.GetWindow.restype = _VP
@@ -1124,7 +1159,8 @@ def window_covers(hwnd, ignore=()):
         return None
     above, h = [], u.GetWindow(_VP(hwnd), 3)          # GW_HWNDPREV: the next window up
     while h and len(above) < 2000:
-        if h not in ignore and is_solid_window(h) and subtract_rect(rect, visible_rect(h)) != [rect]:
+        if (h not in ignore and is_fullscreen_app(h, roblox_pids)
+                and subtract_rect(rect, visible_rect(h)) != [rect]):
             above.append(h)
         h = u.GetWindow(_VP(h), 3)
     return (rect, set(above)) if rect_is_hidden(rect, above) else None
@@ -1410,8 +1446,9 @@ def restore_clients(throttle, pids, label):
             _KT.SetProcessInformation(h, 0, ctypes.byref(mp), ctypes.sizeof(mp))
         finally:
             _KT.CloseHandle(h)
-    throttle.touched.clear()
-    throttle.done.clear()
+    throttle.touched.difference_update(alive)
+    for pid in alive:
+        throttle.done.pop(pid, None)
     return len(alive)
 
 
@@ -1930,6 +1967,31 @@ def accounts_from_logs(born):
         if ids:
             found[pid] = int(ids[-1])
     return found
+
+
+def client_disconnected(pid):
+    # True when the client's own Roblox log shows a disconnect with no game join after it
+    born = process_born(pid)
+    if born is None:
+        return False
+    logs = []
+    folder = os.path.join(glob.escape(os.environ.get("LOCALAPPDATA", "")), "Roblox", "logs")
+    for path in glob.glob(os.path.join(folder, "*_Player_*.log")):
+        m = re.search(r"_(\d{8}T\d{6})Z_Player_", os.path.basename(path))
+        if m and "CrashHandler" not in path:
+            if -2 <= calendar.timegm(time.strptime(m.group(1), "%Y%m%dT%H%M%S")) - born <= 6:
+                logs.append(path)
+    if len(logs) != 1:    # never guess which log belongs to the client
+        return False
+    try:
+        with open(logs[0], "rb") as f:
+            f.seek(max(0, os.path.getsize(logs[0]) - 4 * 1024 * 1024))
+            data = f.read()
+    except OSError:
+        return False
+    lost = max(data.rfind(mark) for mark in (
+        b"Sending disconnect with reason", b"Disconnection Notification", b"Connection lost"))
+    return lost > data.rfind(b"! Joining game")
 
 
 class PidProc:
@@ -3369,6 +3431,10 @@ def version_tuple(v):
     return tuple(int(n) for n in re.findall(r"\d+", str(v)))
 
 
+def dated(version, date):
+    return "%s (%s)" % (version, date) if date else str(version)
+
+
 def fetch_update_info():
     r = requests.get(UPDATE_JSON_URL, timeout=15)
     r.raise_for_status()
@@ -3920,39 +3986,47 @@ class ThemeTile(QAbstractButton):
 class ColorArea(QWidget):
     # hue_only: vertical hue bar, otherwise the saturation / brightness square
     changed = Signal(float, float)
+    PAD = 8    # room around the gradient so the circle is not cut off at the edges
 
     def __init__(self, hue_only=False):
         super().__init__()
         self.hue_only, self.hue, self.x, self.y = hue_only, 0.0, 0.0, 0.0
         self.setCursor(Qt.CrossCursor)
         if hue_only:
-            self.setFixedSize(18, 170)
+            self.setFixedSize(18, 170 + 2 * self.PAD)
         else:
-            self.setFixedSize(260, 170)
+            self.setFixedSize(260 + 2 * self.PAD, 170 + 2 * self.PAD)
+
+    def area(self):
+        # the gradient itself, inside the padding
+        side = 0 if self.hue_only else self.PAD
+        return QRectF(self.rect()).adjusted(side, self.PAD, -side, -self.PAD)
 
     def paintEvent(self, _event):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
-        r = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        a = self.area()
+        r = a.adjusted(0.5, 0.5, -0.5, -0.5)
         p.setPen(Qt.NoPen)
         if self.hue_only:
-            g = QLinearGradient(0, 0, 0, self.height())
+            g = QLinearGradient(a.topLeft(), a.bottomLeft())
             for i in range(7):
                 g.setColorAt(i / 6, QColor.fromHsvF(min(i / 6, 0.999), 1, 1))
             p.setBrush(g)
             p.drawRoundedRect(r, 9, 9)
         else:
-            g = QLinearGradient(0, 0, self.width(), 0)
+            g = QLinearGradient(a.topLeft(), a.topRight())
             g.setColorAt(0, QColor("#ffffff"))
             g.setColorAt(1, QColor.fromHsvF(self.hue, 1, 1))
             p.setBrush(g)
             p.drawRoundedRect(r, 10, 10)
-            v = QLinearGradient(0, 0, 0, self.height())
+            v = QLinearGradient(a.topLeft(), a.bottomLeft())
             v.setColorAt(0, QColor(0, 0, 0, 0))
             v.setColorAt(1, QColor(0, 0, 0))
             p.setBrush(v)
             p.drawRoundedRect(r, 10, 10)
-        point = QPointF(self.width() / 2 if self.hue_only else self.x * self.width(), self.y * self.height())
+        point = QPointF(a.center().x() if self.hue_only else a.left() + self.x * a.width(),
+                        a.top() + self.y * a.height())
         p.setBrush(Qt.NoBrush)
         p.setPen(QPen(QColor("#ffffff"), 2))
         p.drawEllipse(point, 7, 7)
@@ -3964,8 +4038,9 @@ class ColorArea(QWidget):
         self.pick(event.position())
 
     def pick(self, pos):
-        self.x = max(0.0, min(1.0, pos.x() / self.width()))
-        self.y = max(0.0, min(1.0, pos.y() / self.height()))
+        a = self.area()
+        self.x = max(0.0, min(1.0, (pos.x() - a.left()) / a.width()))
+        self.y = max(0.0, min(1.0, (pos.y() - a.top()) / a.height()))
         self.update()
         self.changed.emit(self.x, self.y)
 
@@ -4111,6 +4186,136 @@ def draw_glyph(p, kind, x, y, size, color):
         p.drawPoint(QPointF(16, 11))
         p.drawPoint(QPointF(18, 14))
     p.restore()
+
+
+def draw_menu_icon(p, kind, x, y, color):
+    # 18 px line icons on a 24x24 grid
+    p.save()
+    p.translate(x, y)
+    p.scale(.75, .75)
+    p.setPen(QPen(color, 2, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+    p.setBrush(Qt.NoBrush)
+
+    def line(*pts):
+        p.drawPolyline([QPointF(pts[i], pts[i + 1]) for i in range(0, len(pts), 2)])
+
+    if kind == "play":
+        p.setBrush(color)
+        p.drawPolygon([QPointF(7, 4), QPointF(20, 12), QPointF(7, 20)])
+    elif kind == "stop":
+        p.setBrush(color)
+        p.drawRoundedRect(QRectF(5, 5, 14, 14), 2, 2)
+    elif kind == "copy":
+        p.drawRoundedRect(QRectF(8, 7, 12, 15), 2, 2)
+        line(16, 3, 6, 3, 4, 5, 4, 17)
+    elif kind == "info":
+        p.drawEllipse(QRectF(2, 2, 20, 20))
+        line(12, 11, 12, 17)
+        p.drawPoint(QPointF(12, 7))
+    elif kind == "ticket":
+        line(7, 17, 7, 3, 20, 3, 20, 18)
+        p.drawRoundedRect(QRectF(3, 17, 14, 5), 2, 2)
+        line(11, 8, 16, 8)
+        line(11, 12, 16, 12)
+    elif kind == "open":
+        line(10, 5, 4, 5, 4, 20, 19, 20, 19, 14)
+        line(14, 3, 21, 3, 21, 10)
+        line(21, 3, 11, 13)
+    elif kind in ("refresh", "sync"):
+        p.drawArc(QRectF(4, 4, 16, 16), 40 * 16, 140 * 16)
+        p.drawArc(QRectF(4, 4, 16, 16), 220 * 16, 140 * 16)
+        line(18, 3, 18, 8, 13, 8)
+        line(6, 21, 6, 16, 11, 16)
+    elif kind == "folder":
+        line(3, 19, 3, 5, 9, 5, 12, 8, 21, 8, 21, 19, 3, 19)
+    elif kind == "edit":
+        line(4, 20, 5, 15, 16, 4, 20, 8, 9, 19, 4, 20)
+    elif kind == "trash":
+        line(4, 7, 20, 7)
+        line(9, 7, 9, 3, 15, 3, 15, 7)
+        line(6, 7, 7, 21, 17, 21, 18, 7)
+        line(10, 11, 10, 17)
+        line(14, 11, 14, 17)
+    elif kind == "cookie":
+        p.drawEllipse(QRectF(3, 3, 18, 18))
+        for x1, y1 in ((9, 9), (15, 11), (10, 15), (15, 16)):
+            p.drawPoint(QPointF(x1, y1))
+    p.restore()
+
+
+def accent_shade(base, share):
+    # a soft surface color like the app's glass cards: a light grey base tinted with the accent
+    return QColor(mix(base, accent_color(), share))
+
+
+class AccountMenu(QMenu):    # right-click menu of the account list, painted in the current accent
+    def __init__(self, parent=None, icons=True):
+        super().__init__(parent)
+        self.left = 46 if icons else 14
+        self.setWindowFlags(self.windowFlags() | Qt.FramelessWindowHint | Qt.NoDropShadowWindowHint)
+        self.setAttribute(Qt.WA_TranslucentBackground)
+        self.setStyleSheet("QMenu { background: transparent; border: none; padding: 8px; }"
+                           "QMenu::item { padding: 8px 40px 8px %dpx; }"
+                           "QMenu::separator { height: 11px; }" % self.left)
+
+    def item(self, text, fn=None, icon="", **props):
+        action = self.addAction(text)
+        action.setProperty("icon_kind", icon)
+        for key, value in props.items():
+            action.setProperty(key, value)
+        if fn:
+            action.triggered.connect(lambda _=False: fn())
+        return action
+
+    def submenu(self, text, icon):
+        sub = AccountMenu(self, icons=False)
+        action = self.addMenu(sub)
+        action.setText(text)
+        action.setProperty("icon_kind", icon)
+        return sub
+
+    def paintEvent(self, _event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        accent = accent_color()
+        back = QLinearGradient(0, 0, self.width(), self.height())
+        back.setColorAt(0, accent_shade("#2f323d", .24))
+        back.setColorAt(1, accent_shade("#292c36", .18))
+        p.setPen(QPen(accent_shade("#4b5060", .45), 1))
+        p.setBrush(back)
+        p.drawRoundedRect(QRectF(self.rect()).adjusted(.5, .5, -.5, -.5), 12, 12)
+        for action in self.actions():
+            r = QRectF(self.actionGeometry(action))
+            if action.isSeparator():
+                p.setPen(QPen(accent_shade("#444957", .28), 1))
+                p.drawLine(QPointF(r.left() + 8, r.center().y()), QPointF(r.right() - 8, r.center().y()))
+                continue
+            primary, danger = action.property("primary"), action.property("danger")
+            active = action is self.activeAction()
+            if primary or active:
+                p.setPen(QPen(accent_shade("#596072", .60), 1) if primary else Qt.NoPen)
+                p.setBrush(accent_shade("#373b48", .50 if active else .32))
+                p.drawRoundedRect(r.adjusted(.5, .5, -.5, -.5), 8, 8)
+            color = QColor("#ff6b78" if danger else "#eef0f7" if primary or active else "#c9cedd")
+            icon = action.property("icon_kind")
+            if icon:
+                draw_menu_icon(p, icon, r.left() + 13, r.center().y() - 9,
+                               color if danger else QColor(mix(accent, "#ffffff", .55)))
+            p.setPen(color)
+            p.drawText(r.adjusted(self.left, 0, 0, 0), Qt.AlignLeft | Qt.AlignVCenter, action.text())
+            badge = action.property("badge")
+            if badge:
+                width = p.fontMetrics().horizontalAdvance(badge) + 16
+                box = QRectF(r.right() - width - 28, r.center().y() - 11, width, 22)
+                p.setPen(Qt.NoPen)
+                p.setBrush(accent_shade("#424755", .28))
+                p.drawRoundedRect(box, 6, 6)
+                p.setPen(QColor("#d0d3de"))
+                p.drawText(box, Qt.AlignCenter, badge)
+            if primary or action.menu():
+                p.setPen(QPen(color, 1.6, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+                x, y = r.right() - 16, r.center().y()
+                p.drawPolyline([QPointF(x, y - 4.5), QPointF(x + 4.5, y), QPointF(x, y + 4.5)])
 
 
 class TileIcon(QWidget):
@@ -6195,13 +6400,17 @@ class LayoutKeeper:
                     covered_prev, exempt = set(), set()
                     hidden.clear()
                     continue
+                if alt_tab_active():
+                    covered_prev = set()          # switching windows: change nothing
+                    continue
+                roblox_pids = list_roblox_pids()
                 if not (AFK_STATE["busy"] or time.time() - AFK_STATE["done"] < 4):
                     for hwnd, (rect, covers) in list(hidden.items()):
                         if not _WU.IsWindow(hwnd) or not _WU.IsIconic(hwnd):
                             del hidden[hwnd]          # closed, or the user opened it
                             continue
                         fg = _WU.GetForegroundWindow()
-                        if fg and fg != hwnd and is_solid_window(fg):
+                        if fg and fg != hwnd and is_fullscreen_app(fg, roblox_pids):
                             covers.add(fg)            # another app may now be the one in front
                         if not rect_is_hidden(rect, covers):
                             show_again(hwnd)
@@ -6236,7 +6445,7 @@ class LayoutKeeper:
                         continue
                     if w["pid"] in self.lay_excl:
                         continue
-                    covered = window_covers(hwnd, ignore=live)
+                    covered = window_covers(hwnd, roblox_pids, ignore=live)
                     if hwnd in exempt and not covered:
                         # the window was visible after the user restored it: auto-hide applies to it again
                         exempt.discard(hwnd)
@@ -6975,6 +7184,7 @@ class Window(QWidget):
         self.list.model().rowsMoved.connect(lambda *_: QTimer.singleShot(0, self.save_order))
         self.list.setContextMenuPolicy(Qt.CustomContextMenu)
         self.list.customContextMenuRequested.connect(lambda pos: self.show_menu(self.list.viewport().mapToGlobal(pos)))
+        QShortcut(QKeySequence.Copy, self.list, lambda: self.copy_info("name"), context=Qt.WidgetShortcut)
         root.addWidget(self.list, 1)
         bottom_holder, bottom_lines = card_dock()
         launch = QHBoxLayout()
@@ -8444,7 +8654,7 @@ class Window(QWidget):
         self.upd_busy, self.upd_info, self.upd_result, self.upd_told = False, None, None, None
         self.upd_restart, self.banner_closed, self.my_hash, self.version = False, False, None, APP_VERSION
         form.addRow(QLabel("<b style='color:#a9c0ff'>Updates</b>"))
-        self.upd_current = QLabel("Current version: %s" % APP_VERSION)
+        self.upd_current = QLabel("Current version: %s" % dated(APP_VERSION, APP_DATE))
         self.upd_status = QLabel("Not checked yet.", wordWrap=True)
         self.upd_details = QLabel("", wordWrap=True, textFormat=Qt.PlainText)
         self.upd_details.setStyleSheet("color: #8a91a6")
@@ -8529,7 +8739,7 @@ class Window(QWidget):
             if self.upd_told != info.get("version"):
                 self.upd_told = info.get("version")
                 self.log("Update available: version %s (you have %s)." % (info.get("version"), self.version))
-        version = info.get("version", "?")
+        version = dated(info.get("version", "?"), info.get("date"))
         if mine is None:
             self.upd_status.setText("Latest version: %s. Updating works only in the exe." % version)
         elif self.upd_info:
@@ -8538,7 +8748,7 @@ class Window(QWidget):
             self.upd_status.setText("You have the latest version.")
         notes = info.get("changelog") or []
         self.upd_details.setText("What's new:\n" + "\n".join("- %s" % n for n in notes) if notes else "")
-        self.upd_current.setText("Current version: %s" % self.version)
+        self.upd_current.setText("Current version: %s" % dated(self.version, APP_DATE))
         self.setWindowTitle("Account Manager " + self.version)
         self.show_banner()
         if startup and self.upd_info and self.settings.get("auto_update", False):
@@ -8547,7 +8757,7 @@ class Window(QWidget):
     def show_banner(self):
         if self.upd_info:
             self.banner_label.setText("Outdated version %s  \u2192  %s is available"
-                                      % (self.version, self.upd_info.get("version")))
+                                      % (self.version, dated(self.upd_info.get("version"), self.upd_info.get("date"))))
         self.banner.setVisible(bool(self.upd_info) and not self.banner_closed)
 
     def dismiss_banner(self):
@@ -8995,7 +9205,7 @@ class Window(QWidget):
             last = time.time()
             try:
                 opts = self.options()
-                count = afk_input(list_roblox_pids(), opts["afk_action"], lock=opts["afk_lock"], log=self.log)
+                count = afk_input(list_roblox_pids() - self.skipped_pids("afk"), opts["afk_action"], lock=opts["afk_lock"], log=self.log)
                 if count:
                     self.log("Anti-AFK: %d window(s)" % count)
                     self.bus.run.emit(lambda n=count: self.add_afk(n))
@@ -9193,7 +9403,9 @@ class Window(QWidget):
             try:
                 with self.thr_lock:
                     if (perf["eff_on"] or perf["thr_on"]) and not stopping:
-                        self.throttle.apply(list_roblox_pids(), {
+                        skipped = self.skipped_pids("light")
+                        restore_clients(self.throttle, skipped, self.settings.get("priority", "Normal"))
+                        self.throttle.apply(list_roblox_pids() - skipped, {
                             "cpu": int(perf["thr_cpu"]) if perf["thr_on"] else 100,
                             "eco": True, "idle": True, "mem": True, "prio": "Idle"})
                         active = True
@@ -9282,14 +9494,12 @@ class Window(QWidget):
             return
         stop = self.stop_flag
         for uid, (a, params, desc) in list(self.wanted.items()):
-            if stop.is_set() or uid not in self.wanted:
+            if stop.is_set() or uid not in self.wanted or self.is_skipped("relaunch", uid):
                 continue
             proc = self.procs.get(uid)
             alive = proc is not None and proc.poll() is None
             if alive and opts.get("relaunch_left"):
-                found = fetch_presence(load_cookie(uid), [uid])
-                if found:
-                    self.away[uid] = 0 if found.get(uid) == 2 else self.away.get(uid, 0) + 1
+                self.away[uid] = self.away.get(uid, 0) + 1 if client_disconnected(proc.pid) else 0
             age = time.time() - self.launched.get(uid, 0)
             # a loading client gets 120 s; the crash breaker resets only after 5 minutes alive
             if alive and (self.away.get(uid, 0) < 2 or age < 120):
@@ -9642,7 +9852,7 @@ class Window(QWidget):
         check("keep_layout", "Keep windows at their layout size",
               "Puts back windows whose size changed. F11 and minimized windows are left alone.",
               "Fixes windows that grow back to big after a rejoin (ON by default).")
-        check("hide_covered", "Minimize Roblox windows covered by other windows",
+        check("hide_covered", "Minimize Roblox windows covered by a full screen app",
               "Minimized windows keep running.",
               "Hidden windows are minimized, windows you open stay open (OFF by default).")
         check("hotkeys", "Enable hotkeys (F11 window size, F12 blocked)",
@@ -9888,6 +10098,21 @@ class Window(QWidget):
             a.triggered.connect(lambda _=False, v=n: self.change_monitor("mon_per_row", v))
         menu.exec(button.mapToGlobal(QPoint(0, button.height() + 4)))
 
+    # per-account exclusions from global features: settings["skip"] = {feature: [user ids]}
+    def is_skipped(self, feature, uid):
+        return uid in (self.settings.get("skip") or {}).get(feature, [])
+
+    def skipped_pids(self, feature):
+        return {proc.pid for uid, proc in list(self.procs.items()) if self.is_skipped(feature, uid)}
+
+    def set_skipped(self, feature, uid, skip):
+        data = dict(self.settings.get("skip") or {})
+        data[feature] = [u for u in data.get(feature, []) if u != uid] + ([uid] if skip else [])
+        self.save_value(None, "skip", data)
+        proc = self.procs.get(uid)
+        if feature == "light" and skip and proc is not None and proc.pid in self.throttle.in_job:
+            self.log("The CPU cap stays on this client until it is restarted.")
+
     def monitor_menu(self, key, button):
         card = self.cards.get(key)
         if not card:
@@ -9909,6 +10134,14 @@ class Window(QWidget):
         else:
             add("Launch again", lambda: self.restart_client(uid), uid in self.mon_runs)
             add("Remove from monitor", lambda: (self.mon_gone.pop(uid, None), self.update_cards()))
+        if uid is not None:
+            menu.addSeparator()
+            for feature, text in (("afk", "Anti-AFK"), ("light", "Low-load / Efficiency"),
+                                  ("relaunch", "Auto relaunch")):
+                item = menu.addAction(text)
+                item.setCheckable(True)
+                item.setChecked(not self.is_skipped(feature, uid))
+                item.toggled.connect(lambda on, f=feature: self.set_skipped(f, uid, not on))
         menu.exec(button.mapToGlobal(QPoint(0, button.height() + 4)))
 
     def restart_client(self, uid):
@@ -10384,39 +10617,34 @@ class Window(QWidget):
 
     # ----- account menu -----
     def show_menu(self, pos):
-        menu = QMenu(self)
-
-        def add(target, text, fn):
-            target.addAction(text).triggered.connect(lambda _=False: fn())
-
-        add(menu, "Launch selected", lambda: self.start_launch(self.selected()))
+        menu = AccountMenu(self)
+        menu.item("Launch selected", lambda: self.start_launch(self.selected()), "play", primary=True)
         menu.addSeparator()
-        copy = menu.addMenu("Copy")
+        copy = menu.submenu("Copy", "copy")
+        copy.menuAction().setProperty("badge", "Ctrl+C")
         for text, kind in (("Username", "name"), ("Password", "pass"), ("Username:password", "both"),
                            ("Profile link", "profile")):
-            add(copy, text, lambda k=kind: self.copy_info(k))
-        add(menu, "Show account details (age, Robux, Premium)", self.show_details)
-        add(menu, "Copy a fresh login ticket", self.copy_ticket)
-        add(menu, "Open profile in browser", lambda: [os.startfile(a["profile"]) for a in self.selected()])
-        add(menu, "Refresh cookie (rotates it, signs out other sessions)", self.refresh_cookies)
+            copy.item(text, lambda k=kind: self.copy_info(k))
+        menu.item("Show account details (age, Robux, Premium)", self.show_details, "info")
+        menu.item("Copy a fresh login ticket", self.copy_ticket, "ticket")
+        menu.item("Open profile in browser", lambda: [os.startfile(a["profile"]) for a in self.selected()], "open")
+        menu.item("Refresh cookie (rotates it, signs out other sessions)", self.refresh_cookies, "refresh")
         menu.addSeparator()
-        sort = menu.addMenu("Sort accounts by")
-        for text, key in (("Name (A-Z)", "name"), ("Display name (A-Z)", "display"), ("Group", "group"),
-                          ("Last used (newest first)", "used"), ("Running first", "running")):
-            add(sort, text, lambda k=key: self.sort_accounts(k))
-        move = menu.addMenu("Move to group")
-        add(move, "(no group)", lambda: self.set_group(""))
+        move = menu.submenu("Move to group", "folder")
+        move.item("(no group)", lambda: self.set_group(""))
         for g in sorted({a.get("group") for a in self.accounts if a.get("group")}):
-            add(move, g, lambda x=g: self.set_group(x))
-        add(move, "New group...", self.new_group)
-        add(menu, "Edit...", self.edit)
-        add(menu, "Remove", self.remove)
+            move.item(g, lambda x=g: self.set_group(x))
+        move.item("New group...", self.new_group)
         menu.addSeparator()
-        add(menu, "Re-login (update cookie, keep account)", self.relogin)
-        add(menu, "Add by cookie...", self.add_cookie)
-        add(menu, "Refresh status", lambda: self.background(self.load_live, set(), True))
-        add(menu, "Select all", self.list.selectAll)
-        add(menu, "Stop selected", self.stop_selected)
+        menu.item("Edit...", self.edit, "edit")
+        menu.item("Remove", self.remove, "trash", danger=True)
+        menu.addSeparator()
+        menu.item("Re-login (update cookie, keep account)", self.relogin, "sync")
+        menu.item("Add by cookie...", self.add_cookie, "cookie")
+        menu.item("Refresh status", lambda: self.background(self.load_live, set(), True), "sync")
+        running = [self.procs.get(a["id"]) for a in self.selected()]
+        if any(proc is not None and proc.poll() is None for proc in running):
+            menu.item("Stop selected", self.stop_selected, "stop")
         menu.exec(pos)
 
     def picked(self):
